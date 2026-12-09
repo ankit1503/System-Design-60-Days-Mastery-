@@ -1,456 +1,345 @@
-# Day 05 — Networking Foundations: IP, TCP, UDP, Ports and Sockets
+# Day 05 — How Computers Talk to Each Other: Networking Basics
 
-**Learning outcome:** Trace a request from an application to a remote server, explain the role of IP addresses and ports, compare TCP and UDP, and reason about latency, packet loss and connection behavior.
+> **Today's goal:** Understand how your phone sends a request to a website, how that request reaches the correct computer, and how the answer comes back. We will use simple examples first and learn the technical names only after the idea is clear.
 
-## 1. Why system designers need networking
+## 1. Start with a simple situation
 
-A distributed system is a collection of processes that communicate over a network. A function call inside one process is usually local and has predictable execution semantics. A network call can be delayed, lost, duplicated by retries, rejected, or return after the caller's deadline. The remote process may have completed an operation even when the caller never received the response.
+You open a shopping app and tap **View my orders**. Your phone needs to ask a computer somewhere on the Internet for your order details.
 
-This is why networking is not just an implementation detail. It shapes API design, timeout policy, retries, consistency, failure handling and capacity.
+How does your phone know where to send the message? How does the message find the correct application on that computer? How does the answer return?
 
-## 2. The layers: a useful mental model
+That is what computer networking helps us understand.
 
-A simplified view of a request:
+Think of sending a parcel:
+- You need the address of the building.
+- You need to identify the person or department inside the building.
+- The delivery company needs to know which road to take.
 
-```mermaid
-flowchart TB
- A[Application: HTTP / gRPC] --> T[Transport: TCP / UDP / QUIC]
- T --> N[Network: IP routing]
- N --> L[Link: Ethernet / Wi-Fi]
- L --> P[Physical: radio / cable / fiber]
-```
+Computer networks solve similar problems using different kinds of addresses.
 
-- **Application layer:** meaning of the message, such as HTTP request or DNS query.
-- **Transport layer:** communication between processes, including ports, reliability and congestion behavior.
-- **Network layer:** addressing and routing packets between networks.
-- **Link layer:** delivery over a local network hop.
-- **Physical layer:** electrical, optical or radio transmission.
+## 2. Three important things: IP address, port and MAC address
 
-This model is a teaching abstraction; real protocol stacks have details that do not map perfectly to a strict five-layer diagram.
+### IP address: the address of the computer on a network
 
-## 3. IP addresses, routing and ports
+An IP address helps data find the correct computer or network interface.
 
-An IP address identifies a network interface/addressable endpoint for routing. A router forwards packets toward a destination network. A **port** identifies a transport-layer endpoint on a host, allowing multiple applications to use the same IP address.
+Example IPv4 address: \`192.0.2.10\`.
 
-A TCP connection is commonly identified by a tuple:
-- source IP;
-- source port;
-- destination IP;
-- destination port;
-- transport protocol.
+You can think of it like a building's street address. It helps the network find where the data should go.
 
-A server might listen on TCP port 443 for HTTPS. Many client devices can connect to the same server IP and port because each client connection has a different source address/port tuple.
+### Port: which application should receive the data?
 
-A socket is the operating-system abstraction applications use to send and receive data over a transport endpoint.
+One computer can run many applications at the same time:
+- A website server.
+- A database.
+- A chat service.
+- A file transfer service.
 
-## 4. TCP: reliable ordered byte stream
+The IP address gets data to the computer. A **port** helps the operating system deliver it to the correct application.
 
-TCP provides a connection-oriented, reliable, ordered byte stream. Applications do not receive “messages” automatically: they receive bytes and must define message framing at the application layer.
+Think of the IP address as the building address and the port as the room number.
 
-### Connection establishment
+For example, a website using HTTPS commonly listens on port 443.
 
-A typical TCP three-way handshake:
-1. Client sends SYN.
-2. Server replies SYN-ACK.
-3. Client sends ACK.
+### MAC address: which device on this local network?
 
-The handshake establishes connection state and initial sequence numbers. It does not mean the application request has completed.
+A MAC address is used to deliver data on a local network, such as your home Wi-Fi. It helps send a frame to the next device on that local network.
 
-```mermaid
-sequenceDiagram
- participant C as Client
- participant S as Server
- C->>S: SYN
- S-->>C: SYN + ACK
- C->>S: ACK
- Note over C,S: TCP connection established
- C->>S: Application bytes
- S-->>C: Response bytes + ACKs
-```
+You do not need to memorize all address formats today. Remember the jobs:
 
-### What TCP gives you
+| Name | Simple meaning |
+|---|---|
+| IP address | Which computer/network? |
+| Port | Which application on that computer? |
+| MAC address | Which device on this local network? |
 
-- **Reliable delivery:** lost segments are retransmitted.
-- **In-order byte stream:** bytes are presented in order.
-- **Flow control:** receiver advertises how much data it can accept.
-- **Congestion control:** sender adapts to network congestion.
-- **Connection state:** both endpoints maintain state for the connection.
+## 3. Follow a request from your phone to a website
 
-### What TCP does not give you
-
-- It does not guarantee that the remote application processed a request.
-- It does not guarantee low latency.
-- It does not know your business-level message boundaries.
-- It does not make a distributed operation exactly once.
-- A successful send does not prove the server committed the transaction.
-
-If a payment request times out, the TCP connection may have failed after the payment provider processed the payment. The application needs idempotency and status reconciliation.
-
-## 5. UDP: datagrams without TCP's delivery guarantees
-
-UDP sends independent datagrams without establishing a TCP-style connection. It does not provide built-in retransmission, ordered delivery or congestion control equivalent to TCP's mechanisms.
-
-Applications may choose UDP when low overhead, multicast, or application-controlled reliability is useful. Examples include real-time voice/video, DNS in common deployments, telemetry and protocols built above UDP.
-
-UDP does not mean “always faster.” Packet loss, congestion, NAT traversal and application-level recovery still matter. Modern protocols such as QUIC use UDP as a substrate while implementing reliability, congestion control and streams at a higher layer.
-
-### TCP vs UDP
-
-| Property | TCP | UDP |
-|---|---|---|
-| Communication model | Connection-oriented byte stream | Datagram messages |
-| Built-in ordered delivery | Yes | No |
-| Built-in retransmission | Yes | No |
-| Flow/congestion control | Yes | Not provided in TCP form; app/protocol must handle congestion responsibly |
-| Message boundaries | Not preserved | Datagram boundaries preserved |
-| Typical use | HTTP/1.1, HTTP/2, database connections | DNS, real-time media, QUIC substrate |
-
-Choose based on application semantics, not a simplistic “TCP is slow, UDP is fast” rule.
-
-## 6. Latency components
-
-Network latency is not only geographic distance. It can include:
-- DNS resolution;
-- connection establishment;
-- TLS handshake;
-- propagation delay;
-- serialization and queueing in routers;
-- congestion and retransmissions;
-- server-side queueing and processing;
-- response transfer.
-
-A simplified request-time budget:
-
-`End-to-end time = DNS + connection setup + TLS + request transit + server work + response transit`
-
-Connection reuse, HTTP/2 multiplexing, TLS session resumption, regional placement, caching and smaller payloads can reduce parts of this budget. Measure before optimizing.
-
-## 7. Packet loss, retransmission and timeouts
-
-A packet can be dropped due to congestion, wireless interference, routing changes, overloaded network devices or faulty hardware. TCP retransmits lost data, but retransmission adds delay. A connection can appear slow even if the server's CPU is idle.
-
-A timeout is an application decision: the caller stops waiting after a deadline. It does not necessarily cancel work on the remote server. If the client retries immediately, both original and retry may execute. Use:
-- end-to-end deadlines;
-- bounded retries;
-- exponential backoff with jitter;
-- idempotency keys for side effects;
-- cancellation propagation where supported;
-- request tracing and attempt counters.
-
-## 8. Practical lab
-
-Use tools available on your operating system:
-- `ping` to observe round-trip time and packet loss (ICMP may be filtered).
-- `traceroute` or `tracert` to inspect network hops.
-- `nslookup` or `dig` to inspect DNS.
-- `curl -v https://example.com` to observe connection and TLS details.
-- `ss -tan` or `netstat` to inspect TCP sockets.
-- Wireshark to inspect packet captures in a lab you own or are authorized to analyze.
-
-Record: DNS time, connection time, TLS time, time to first byte and total transfer time. Repeat from different networks and compare. Never capture traffic you are not authorized to inspect.
-
-## 9. Interview questions and answers
-
-**Q1. Why does TCP use a three-way handshake?** It establishes connection state and synchronizes initial sequence numbers in both directions.
-
-**Q2. Is TCP message-oriented?** No. It is a byte stream. Applications need framing such as length-prefix or delimiters.
-
-**Q3. Does TCP guarantee exactly-once processing?** No. It handles transport delivery, not business transaction execution. The application must handle ambiguous outcomes and duplicate requests.
-
-**Q4. When might UDP be appropriate?** When the application benefits from datagrams and can tolerate loss or implement its own recovery, such as real-time media or protocols such as QUIC.
-
-**Q5. What is flow control vs congestion control?** Flow control protects the receiver from being overwhelmed; congestion control adapts sending behavior to network capacity.
-
-**Q6. What happens if the response is lost after the server commits a payment?** The client may time out with an ambiguous result. Retry using the same idempotency key or query transaction status.
-
-**Q7. Why can network latency rise when server CPU is low?** Queueing, packet loss, retransmission, DNS/TLS, network congestion, downstream wait or connection-pool saturation may dominate.
-
-**Q8. What is a port?** A transport-layer identifier for a process endpoint on a host.
-
-## 10. Assignments with worked answers
-
-**A.** Explain why a TCP connection that successfully sends a payment request does not prove payment success.
-
-**Answer:** TCP confirms transport-level byte delivery/acknowledgement, not application commit. The server can fail after receiving bytes, or the response can be lost after commit. Use application acknowledgements, idempotency and status lookup.
-
-**B.** A real-time voice stream loses occasional packets. Why might UDP be chosen over TCP?
-
-**Answer:** Waiting for retransmission of an old voice packet can be worse than a small audio gap because the packet may arrive too late to be useful. The media application can use jitter buffers, concealment and adaptive bitrate. UDP is not automatically reliable or congestion-safe; the application must behave responsibly.
-
-**C.** A mobile app has a 1.5-second timeout and retries a checkout request. What is the risk?
-
-**Answer:** The first request may still be executing or may already have committed. The retry can create a duplicate order or charge. Use an idempotency key and a server-side durable request record; use a deadline and bounded backoff.
-
-## 11. Further reading
-
-- [RFC 9293 — Transmission Control Protocol](https://www.rfc-editor.org/rfc/rfc9293)
-- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768)
-- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000)
-- [Cloudflare Learning Center — What is TCP/IP?](https://www.cloudflare.com/learning/ddos/glossary/tcp-ip/)
-- [Google SRE Books](https://sre.google/books/) — network failure and distributed system behavior.
-
-## 12. Self-check
-
-- [ ] I can explain IP, ports, routing and sockets.
-- [ ] I can draw the TCP handshake.
-- [ ] I can compare TCP, UDP and QUIC.
-- [ ] I understand that transport delivery is not business-level exactly-once execution.
-- [ ] I can break down network latency and use basic diagnostic tools.
-- [ ] I can explain timeouts, retries and idempotency.
-
-**Key takeaway:** networks are unreliable from the application's point of view. Design every remote call with deadlines, ambiguity and partial failure in mind.
-
-
----
-
-# Textbook expansion: from packets to production systems
-
-The earlier sections introduce the vocabulary. This expansion connects the concepts to the behavior you will observe when building and debugging real services.
-
-## 18. A complete connection lifecycle
-
-A server socket and a connected socket are different objects conceptually. The listening socket represents the service endpoint. When a client connects, the kernel creates connection state and accept() returns a connected socket for that specific client. The listening socket remains available for other clients.
-
-~~~mermaid
-flowchart TD
-  A["Server process starts"] --> B["socket()"]
-  B --> C["bind(local IP, port)"]
-  C --> D["listen()"]
-  D --> E["accept() blocks or awaits"]
-  F["Client calls connect()"] --> G["TCP handshake"]
-  G --> H["Connection enters accept queue"]
-  H --> E
-  E --> I["Connected socket returned"]
-  I --> J["Application reads/writes bytes"]
-  J --> K["Shutdown / close"]
-~~~
-
-The kernel manages connection state, retransmission, packet ordering, and receive/send buffers. The application manages the meaning of the bytes: framing, authentication, request parsing, and business operations.
-
-### Backlog and overload
-
-The listen backlog relates to pending connections that have completed or are completing the handshake but have not yet been accepted by the application. Exact queue behavior and limits are OS-specific. If the application cannot accept quickly enough, clients may see delays, resets, or connection failures. A healthy TCP handshake does not guarantee the application has capacity to process requests.
-
-## 19. What a socket actually represents
-
-A socket is not simply a port. It is a kernel-managed communication endpoint with state and buffers.
-
-For a TCP server:
-- The listening socket is bound to a local address and port.
-- Each accepted connection has its own connection state and local/remote endpoint tuple.
-- Many accepted sockets can share the same local server port.
-- The kernel buffers incoming and outgoing bytes.
-- The application must read incoming bytes and handle partial reads.
-
-This is why a server can listen on TCP port 8080 and handle thousands of clients concurrently: the local port is shared by many distinct connections, each distinguished by its peer endpoint.
-
-### Blocking and non-blocking I/O
-
-**Blocking I/O:** A read can wait until data is available, an error occurs, or the peer closes. Simple to program, but one blocked thread per connection can become expensive at high concurrency.
-
-**Non-blocking I/O:** A read returns immediately if it cannot proceed. The application uses readiness notification or asynchronous runtimes to manage many connections.
-
-**Readiness APIs:** select, poll, epoll (Linux), and kqueue (BSD/macOS) notify an event loop that a socket can likely be read or written without blocking.
-
-**Async/await:** A runtime can suspend a task while waiting for I/O and resume it when the socket becomes ready. This does not make the network operation instantaneous; it makes waiting cheaper than dedicating one operating-system thread to every socket.
+Suppose your phone wants to contact a server.
 
 ~~~mermaid
 flowchart LR
-  A["10,000 client sockets"] --> B["Event loop / readiness poller"]
-  B --> C["Ready socket events"]
-  C --> D["Worker tasks process available bytes"]
-  D --> E["Responses queued for write"]
-  E --> B
+  P["Your phone"] --> W["Home Wi-Fi router"]
+  W --> I["Internet provider"]
+  I --> R["Internet routers"]
+  R --> S["Website server"]
 ~~~
 
-## 20. TCP buffers, backpressure and slow consumers
+What happens?
 
-TCP has send and receive buffers. If the server application produces data faster than the client can consume it, the sender's buffers can fill. If the receiver application does not read, the advertised receive window can shrink and eventually close.
+1. Your phone prepares the data.
+2. It checks where the server is located.
+3. It sends the data to your Wi-Fi router.
+4. Your router forwards it to your Internet provider.
+5. Routers on the Internet move it closer to the destination.
+6. The server receives it and sends an answer back.
 
-This creates a useful backpressure signal, but it does not solve every memory problem. An application may still queue megabytes in its own user-space buffers before passing data to TCP.
+A router is like a road junction. It looks at where data needs to go and chooses the next direction.
 
-A safe service should:
-- Bound per-connection queued bytes.
-- Pause reading or producing when downstream capacity is exhausted.
-- Set idle and write deadlines.
-- Disconnect clients that remain too slow for too long.
-- Avoid unbounded in-memory message queues.
+## 4. Why do we need TCP and UDP?
 
-**Example:** A video service streams chunks to a client on a weak mobile network. If the application reads a file quickly and places all chunks into an unbounded queue, one slow client can consume large amounts of memory. Instead, use a bounded queue and only read the next chunk when the network writer has capacity.
+Imagine sending information to another computer.
 
-## 21. Connection pooling and keep-alive
+Some applications need every byte to arrive correctly and in the right order. Other applications care more about speed and can tolerate losing a small amount of data.
 
-Creating a new TCP connection for every small request costs a handshake and, for HTTPS, a TLS handshake. Reusing a connection amortizes this cost.
+That is why we have different ways to send data.
 
-Connection pooling is common in HTTP clients and database drivers. A pool generally manages:
-- Maximum total connections.
-- Maximum idle connections.
-- Idle timeout.
-- Connection lifetime.
-- Validation of stale connections.
-- Per-host limits.
+### TCP: careful delivery
 
-A pooled connection can become stale if a server, proxy, NAT, or mobile network silently drops it. The first request after an idle period may fail. Robust clients handle this by discarding the broken connection and retrying only when the operation is safe or idempotent.
+TCP is like sending a tracked parcel. The sender and receiver keep track of what was sent and received. Missing data can be sent again.
 
-Do not create unlimited connections to improve concurrency. More connections can increase server memory, file descriptor usage, TLS work, and contention.
+TCP provides:
+- Reliable delivery.
+- Correct order of bytes.
+- Error detection and retransmission.
+- Control so a fast sender does not overwhelm a slow receiver.
 
-## 22. Network limits and resource exhaustion
+Common examples:
+- Web browsing using HTTP/1.1 or HTTP/2.
+- Database connections.
+- File downloads.
 
-Each connection consumes resources:
-- File descriptor on the process.
-- Kernel socket state and buffers.
-- Memory in the application.
-- Potential worker/task state.
-- Load-balancer and NAT state.
-- TLS cryptographic state, if encrypted.
+### UDP: send the message without waiting for TCP-style confirmation
 
-A service can fail before CPU reaches 100%. Monitor:
-- Open file descriptors.
-- Established connections.
-- SYN backlog and accept queue pressure.
-- TIME_WAIT and CLOSE_WAIT counts.
-- Socket memory.
-- Connection creation rate.
-- Connection errors and timeouts.
+UDP sends separate packets called datagrams. It does not provide TCP's built-in promise of reliable, ordered delivery.
 
-**CLOSE_WAIT** often means the peer sent FIN and the local application has not closed its socket yet. A large persistent count can indicate that application code is not closing connections. **TIME_WAIT** is expected after active close and has a different meaning.
+Imagine a live sports video. If one tiny piece is lost, waiting a long time to resend it may be worse than continuing with the next video data.
 
-## 23. MTU, fragmentation and packet size
+UDP is used in situations such as:
+- Voice/video communication.
+- Online games.
+- DNS in common configurations.
+- QUIC, which is used by HTTP/3.
 
-MTU (Maximum Transmission Unit) is the maximum packet/frame payload supported by a link at a particular layer. Ethernet commonly uses an IP MTU of 1500 bytes, though paths and technologies vary.
+UDP is not automatically better or faster. The application must decide how to handle lost data and congestion.
 
-If a packet is too large for a link:
-- IPv4 routers may fragment packets when permitted, although fragmentation is generally undesirable.
-- IPv6 routers do not fragment packets in transit; the sender is expected to adapt using Path MTU Discovery.
-- Tunnels and VPNs add headers and can reduce effective MTU.
+| TCP | UDP |
+|---|---|
+| Reliable ordered byte stream | Individual datagrams |
+| Keeps track of delivery | No TCP-style delivery guarantee |
+| Connection is established first | No TCP-style connection handshake |
+| Good for data that must arrive correctly | Useful when timely delivery matters and loss can be handled |
 
-A classic production symptom is that small requests work but large uploads or TLS handshakes stall. This can indicate a path MTU or blocked ICMP problem. Avoid randomly lowering MTU as a first response; measure and confirm the path behavior.
+## 5. How does TCP start a connection?
 
-## 24. NAT and ephemeral port exhaustion
-
-A client opening many outbound connections uses ephemeral source ports. NAT devices maintain mappings between private and public address/port tuples. Very high connection churn can exhaust available port mappings or create large connection-tracking tables.
-
-Typical causes:
-- Creating a fresh connection per request.
-- Retrying aggressively during an outage.
-- Too many short-lived connections to one destination.
-- Leaked connections that are never closed.
-
-Mitigations include connection pooling, bounded concurrency, keep-alive, retry budgets, exponential backoff with jitter, and sensible idle timeouts.
-
-## 25. A safer length-prefixed protocol
-
-A binary protocol might define:
-- First 4 bytes: unsigned big-endian payload length.
-- Next N bytes: UTF-8 JSON payload.
-- Maximum payload: 1 MiB.
-
-The receiver must validate the length **before** allocating the payload buffer.
-
-~~~python
-import json
-import struct
-
-MAX_FRAME = 1024 * 1024
-
-def recv_frame(sock):
-    header = recv_exact(sock, 4)
-    (length,) = struct.unpack("!I", header)
-
-    if length > MAX_FRAME:
-        raise ValueError("frame exceeds maximum allowed size")
-
-    payload = recv_exact(sock, length)
-    return json.loads(payload.decode("utf-8"))
-
-def send_frame(sock, value):
-    payload = json.dumps(value, separators=(",", ":")).encode("utf-8")
-    if len(payload) > MAX_FRAME:
-        raise ValueError("frame exceeds maximum allowed size")
-
-    sock.sendall(struct.pack("!I", len(payload)) + payload)
-~~~
-
-This is still a teaching example. Production code should also validate the decoded schema, enforce timeouts, handle malformed JSON, authenticate peers, and decide how protocol errors close the connection.
-
-## 26. Failure diagnosis: a layered decision tree
+Before sending ordinary data, TCP performs a small three-step exchange called the **three-way handshake**.
 
 ~~~mermaid
-flowchart TD
-  A["Request fails"] --> B{"Hostname resolves?"}
-  B -->|No| C["Check resolver, records, TTL, split DNS"]
-  B -->|Yes| D{"Can transport connect?"}
-  D -->|No| E["Check route, firewall, listener, port, backlog"]
-  D -->|Yes| F{"TLS succeeds?"}
-  F -->|No| G["Check certificate, hostname, trust, protocol"]
-  F -->|Yes| H{"Application responds?"}
-  H -->|No| I["Check HTTP status, proxy, server logs, dependencies"]
-  H -->|Yes| J["Measure latency, payload, retries and saturation"]
+sequenceDiagram
+  participant P as Phone
+  participant S as Server
+  P->>S: SYN — I want to connect
+  S->>P: SYN-ACK — I received that; I am ready
+  P->>S: ACK — I received your reply
+  Note over P,S: Connection is ready
 ~~~
 
-This sequence prevents a common debugging mistake: investigating database code when the client cannot resolve the hostname, or investigating DNS when the service is returning HTTP 500.
+You can think of it like a phone call:
+1. You call.
+2. The other person answers.
+3. You confirm that you can hear them.
 
-## 27. Practical experiments
+After this, both sides can exchange data.
 
-Run these experiments on a machine you control:
+## 6. A very important TCP fact: it sends a stream of bytes
 
-1. Start the sample server and connect from the same machine using loopback.
-2. Bind the server to 0.0.0.0 and connect from another machine on the same trusted LAN. Do not expose an unauthenticated test server to the public Internet.
-3. Stop the server and compare connection-refused behavior with a firewall rule that silently drops traffic.
-4. Send a payload larger than the server's first recv buffer and observe why one read is not a complete-message guarantee.
-5. Add a client timeout and make the server delay its response.
-6. Open several connections and inspect them with ss -tan.
-7. Keep a client connected but stop reading server output; observe how backpressure eventually affects the sender.
-8. Compare one-request-per-connection with connection reuse in an HTTP client.
+Suppose your program sends two messages:
 
-Record the observed result, OS, command, and interpretation. Networking behavior can vary by OS and firewall configuration.
+- HELLO
+- WORLD
 
-## 28. Extended interview questions
+You might expect the receiver to get two separate messages. TCP does not promise that.
 
-**Q9. Why can many clients connect to one server port?**  
-A listening TCP socket accepts new connections. Each established connection has a distinct five-tuple, so the kernel can demultiplex traffic to the correct connected socket even though all connections share the same local port.
+The receiver may get:
+- HELLOWORLD in one read.
+- HELLO and then WORLD.
+- HEL in one read and LOWORLD in another.
 
-**Q10. What is the difference between CLOSE_WAIT and TIME_WAIT?**  
-CLOSE_WAIT means the remote peer has closed its sending direction and the local application has not completed its close. TIME_WAIT is retained by the active closer after the close exchange to handle delayed packets. A large CLOSE_WAIT population often points to an application lifecycle bug; TIME_WAIT can be normal under connection churn.
+Why? TCP transports a stream of bytes. It does not know where your application's messages begin and end.
 
-**Q11. Why is connection pooling useful?**  
-It reduces handshake overhead, TLS negotiation cost, connection churn, and load on servers and NAT devices. Pools must still handle stale connections, limits, and idle timeouts.
+So your application must decide how to separate messages. This is called **message framing**.
 
-**Q12. Why can a service have low CPU but still reject connections?**  
-It may be limited by file descriptors, memory, socket buffers, connection tracking, accept backlog, worker limits, or a dependency rather than CPU.
+Common ways:
+- Always send a fixed number of bytes.
+- End each message with a special character such as a newline.
+- Send the message length first, then the message.
 
-**Q13. Why can small requests work while large requests hang?**  
-Possible causes include MTU/PMTU issues, buffering, proxy body limits, application timeouts, memory pressure, and flow-control behavior. Test the path and inspect each layer.
+## 7. What is a socket?
 
-**Q14. What is backpressure?**  
-A mechanism by which a slower downstream consumer causes an upstream producer to slow down or stop producing, preventing unbounded buffering and memory growth.
+A socket is the programming interface that lets an application send and receive data over a network.
 
-## 29. Additional assignments with worked answers
+Think of it as a communication endpoint.
 
-### Assignment 5 — Estimate connection state
+A server generally:
+1. Creates a socket.
+2. Chooses the port on which it will listen.
+3. Waits for a client.
+4. Accepts the client's connection.
+5. Reads and writes data.
 
-**Question:** A service receives 2,000 new TCP connections per second. Why might connection reuse matter even if average request processing is fast?
+A client:
+1. Creates a socket.
+2. Connects to the server's IP address and port.
+3. Sends and receives data.
+4. Closes the connection.
 
-**Worked answer:** Every new connection requires kernel state, handshake packets, socket lifecycle work, and possibly TLS negotiation. At 2,000 connections per second, connection churn can create substantial CPU, memory, file descriptor, NAT, and TIME_WAIT pressure. Reusing connections reduces setup overhead and resource churn. The correct pool size still depends on concurrency, request duration, server limits, and load-balancer behavior.
+## 8. Try it yourself: a tiny Python server
 
-### Assignment 6 — Diagnose a growing CLOSE_WAIT count
+Create a file named \`server.py\`:
 
-**Question:** A service has thousands of CLOSE_WAIT sockets.
+~~~python
+import socket
 
-**Worked answer:** The peer has sent FIN, but the local application has not closed its socket. Inspect code paths after EOF, exceptions, cancellation, and request completion. Ensure sockets are closed in finally/context-manager paths. Do not attempt to solve this by changing TIME_WAIT settings; these are different states.
+HOST = "127.0.0.1"
+PORT = 9000
 
-### Assignment 7 — Design a bounded message writer
+server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+server.bind((HOST, PORT))
+server.listen()
 
-**Question:** A chat gateway sends messages to mobile clients. Some clients are slow. What should happen when a client's outgoing queue is full?
+print("Server is waiting...")
 
-**Worked answer:** The queue must have a strict byte/message limit. The service can pause upstream consumption, drop replaceable ephemeral updates, persist durable messages for later delivery, or disconnect the slow client and allow reconnection. The correct policy depends on whether a message is durable or ephemeral. Never allow an unbounded queue per connection.
+connection, address = server.accept()
+print("Client connected:", address)
 
-### Assignment 8 — Explain why a TCP ACK is not a payment receipt
+message = connection.recv(1024)
+print("Client says:", message.decode())
 
-**Worked answer:** The ACK is generated by the transport stack when bytes are received. The application may not yet have parsed the request, committed a transaction, or contacted the payment provider. The client needs an application response and a durable operation identifier; for safe retry, it needs idempotency and reconciliation.
+connection.sendall(b"Hello from server")
 
-## 30. Final mastery checklist
+connection.close()
+server.close()
+~~~
 
-You should be able to draw the packet path without notes, explain encapsulation, distinguish MAC/IP/port, explain ARP versus DNS, draw the TCP handshake and close, explain flow control versus congestion control, describe UDP's trade-offs, write a socket server that handles partial reads, explain why framing is needed, and diagnose DNS/connect/TLS/application failures as separate stages.
+Create another file named \`client.py\`:
 
-If any one of these is unclear, revisit that section and perform the lab. Memorizing definitions is not enough; you should be able to predict what the operating system and application will do when a packet is delayed, a peer disconnects, or a consumer becomes slow.
+~~~python
+import socket
+
+client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+client.connect(("127.0.0.1", 9000))
+
+client.sendall(b"Hello from client")
+reply = client.recv(1024)
+
+print("Server replied:", reply.decode())
+
+client.close()
+~~~
+
+Run the server first, then run the client in another terminal.
+
+Expected result:
+- Server prints the client's message.
+- Client prints "Hello from server".
+
+### Understand the important lines
+
+- \`socket.AF_INET\`: Use IPv4.
+- \`socket.SOCK_STREAM\`: Use TCP.
+- \`bind()\`: Choose the local address and port.
+- \`listen()\`: Start waiting for connections.
+- \`accept()\`: Accept one client connection.
+- \`connect()\`: Client asks to connect to the server.
+- \`sendall()\`: Send all bytes.
+- \`recv(1024)\`: Read up to 1,024 bytes. It may return fewer.
+
+This is a learning example. A real server must handle many clients, partial messages, timeouts, errors, and security.
+
+## 9. What are latency and bandwidth?
+
+Imagine a water pipe.
+
+- **Bandwidth** is like how wide the pipe is: how much data can travel per second.
+- **Latency** is like how long one drop takes to reach the other end.
+
+A connection can have high bandwidth but still have noticeable latency. Downloading a large file depends heavily on bandwidth; a small request that needs several back-and-forth exchanges can be affected heavily by latency.
+
+Example:
+- A 100 MB file takes longer on a 10 Mbps connection than on a 100 Mbps connection.
+- A tiny request can still feel slow if the server is far away or needs many network round trips.
+
+## 10. Common problems and what they mean
+
+| Error or symptom | Simple meaning | What to check |
+|---|---|---|
+| Connection refused | The computer replied, but nothing accepted the connection on that port (or it was actively rejected) | Is the server running? Is the port correct? |
+| Connection timeout | No usable reply arrived before the deadline | Network route, firewall, server health |
+| DNS error | The name could not be resolved | Hostname and DNS settings |
+| Connection reset | The other side or a network device abruptly closed the connection | Server logs, proxy, protocol |
+| Slow download | Data is moving slowly | Network speed, packet loss, server and client |
+
+Useful commands:
+
+~~~bash
+# Find an IP address for a name
+nslookup example.com
+
+# Test whether a TCP port can be reached
+nc -vz example.com 443
+
+# Show listening TCP ports on Linux
+ss -lnt
+~~~
+
+A successful connection does not mean the website itself is healthy. It only means the network connection was established.
+
+## 11. Interview questions with simple answers
+
+**Q1. What is the difference between an IP address and a port?**  
+The IP address helps data reach the correct computer. The port helps the computer deliver it to the correct application.
+
+**Q2. Why do we use TCP?**  
+When an application needs data to arrive reliably and in order.
+
+**Q3. Why do we use UDP?**  
+When sending separate packets is useful and the application can handle loss or implement its own reliability.
+
+**Q4. Does one TCP send always become one TCP receive?**  
+No. TCP is a stream. The application must decide how to separate messages.
+
+**Q5. What is a socket?**  
+A communication endpoint that an application uses to send and receive network data.
+
+**Q6. What is a router?**  
+A device that forwards network traffic toward its destination.
+
+## 12. Exercises with answers
+
+### Exercise 1: Which address does what?
+
+**Question:** Your phone connects to a server at IP address 203.0.113.10 on port 443. What does each value tell us?
+
+**Answer:** The IP address identifies the destination network interface. Port 443 identifies the application endpoint, commonly HTTPS.
+
+### Exercise 2: TCP or UDP?
+
+**Question:** Choose a suitable starting point for a file download and a live voice call.
+
+**Answer:** TCP is a common choice for file downloads because missing data must be recovered. Real-time voice often uses UDP-based transport because waiting for old audio can be worse than losing a small packet. Modern protocols may add their own reliability on top.
+
+### Exercise 3: Why did the server receive two messages together?
+
+**Answer:** TCP does not preserve message boundaries. The application must use a separator, fixed-size message, or length header.
+
+### Exercise 4: Connection refused
+
+**Question:** Your client connects to localhost port 9000 and gets "connection refused". What do you check?
+
+**Answer:** Check that the server is running, listening on port 9000, and using the same address family and protocol as the client.
+
+## 13. What you should be able to explain
+
+- How a request travels from your phone to a server.
+- IP address versus port versus MAC address.
+- TCP versus UDP.
+- The TCP three-way handshake.
+- Why TCP does not preserve message boundaries.
+- What a socket does.
+- Latency versus bandwidth.
+
+## 14. Chapter recap
+
+Your phone does not magically talk to a website. It sends data through network layers. IP helps the data reach the destination computer. Ports help it reach the correct application. TCP or UDP decides how the data is transported. A socket gives your program a way to use that network connection.
+
+Once this flow is clear, topics such as DNS, HTTP, load balancers, and APIs become much easier.
