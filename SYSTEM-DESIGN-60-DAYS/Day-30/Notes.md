@@ -1,57 +1,61 @@
-# Day 30 — Deployment strategies and release safety
+# Day 30 — Event-Driven Architecture, CQRS and Event Sourcing
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the architecture pattern, its guarantees, trade-offs, operational risks and interview use cases.
 
-### Day 30 — Deployment strategies and release safety
+## 1. Commands and events
 
-**Why it matters.** Deployment strategies and release safety is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A command asks a system to do something (ReserveInventory). An event states that something happened (InventoryReserved). Commands can be rejected; events are facts and should be immutable.
 
-**Real-world problem.** Deploy a new schema and API version without interrupting thousands of users.
+Event-driven architecture connects producers and consumers through events. It reduces direct temporal coupling but introduces eventual consistency, schema evolution, duplicate delivery and tracing complexity.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. CQRS
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Command Query Responsibility Segregation separates the write model (commands/invariants) from read models optimized for queries. A command updates authoritative state and publishes events; projectors update one or more read models.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+CQRS is useful when read and write workloads or data shapes differ significantly. It is unnecessary complexity for simple CRUD applications.
+
+## 3. Event sourcing
+
+Event sourcing stores state changes as an append-only event history; current state is derived by replaying events or loading snapshots plus later events. It provides audit/history and replay, but needs event versioning, snapshots, projections, retention and correction policies.
+
+Do not confuse event sourcing with merely publishing domain events from a database-backed application.
+
+## 4. Example: bank account
+
+Events:
+- AccountOpened
+- MoneyDeposited
+- MoneyWithdrawn
+
+Current balance is a projection of the event stream. Enforce business invariants before appending events. Corrections should be compensating events, not silently editing history.
+
+## 5. Architecture
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ C[Command API] --> W[Write model]
+ W --> E[(Event store / broker)]
+ E --> P1[Balance projector]
+ E --> P2[Audit projector]
+ P1 --> R1[(Balance read DB)]
+ P2 --> R2[(Audit search index)]
+ Q[Query API] --> R1
+ Q --> R2
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 6. Interview questions
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+1. CQRS vs event sourcing? CQRS separates read/write models; event sourcing stores state changes as events. They can be used independently.
+2. Why projections lag? Events are processed asynchronously.
+3. How rebuild projection? Replay retained events with version-aware projector, ideally into a new read model then swap.
+4. How handle event schema evolution? Version events, use tolerant readers/upcasters and preserve historical interpretation.
+5. When not use event sourcing? Simple CRUD with no audit/replay need; event history adds substantial complexity.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 7. Exercise and answer
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
-
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
-
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+Design order history with current order view and audit timeline. **Answer:** a conventional DB plus outbox/domain events may be sufficient. Use CQRS if read shape/scale differs; event sourcing only if authoritative event history and replay justify it.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Martin Fowler — Event Sourcing](https://martinfowler.com/eaaDev/EventSourcing.html)
+- [Microsoft CQRS pattern](https://learn.microsoft.com/azure/architecture/patterns/cqrs)
+- [Martin Fowler — Event-Driven Architecture](https://martinfowler.com/articles/201701-event-driven.html)
