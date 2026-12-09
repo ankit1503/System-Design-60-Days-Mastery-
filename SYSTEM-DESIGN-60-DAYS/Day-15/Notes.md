@@ -1,57 +1,55 @@
-# Day 15 — Message queues and asynchronous processing
+# Day 15 — Replication: Leader-Follower, Multi-Leader and Leaderless
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Understand the storage model, reason from access patterns, calculate the relevant trade-offs and explain the design in an interview.
 
-### Day 15 — Message queues and asynchronous processing
+## 1. Why replicate data?
 
-**Why it matters.** Message queues and asynchronous processing is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Replication keeps copies of data on multiple nodes. It can improve read capacity, availability and geographic locality. It also creates consistency problems: copies can lag, conflict or become unavailable.
 
-**Real-world problem.** After an order is placed, email and invoice work should run independently.
+## 2. Leader-follower replication
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+A leader accepts writes and propagates a log/change stream to followers. Reads may go to leader or followers.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+- Synchronous replication waits for selected followers before acknowledging; lower risk of losing acknowledged writes but higher latency and lower availability during replica/network problems.
+- Asynchronous replication acknowledges before followers catch up; lower write latency but acknowledged writes may be lost if the leader fails before replication.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Read replicas can return stale data. For read-your-writes, route a client to the leader for a period or wait until replica position reaches the write's log position.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+## 3. Multi-leader replication
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Multiple leaders accept writes, often in different regions. This can improve local write availability but creates conflicts when two leaders update the same logical record. Conflict resolution may use application rules, versions, CRDTs or manual resolution. Last-write-wins can discard meaningful updates.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 4. Leaderless replication and quorums
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+Leaderless systems replicate writes to N replicas. A write may be acknowledged after W replicas; a read may query R replicas. If `R + W > N`, read and write quorums overlap under ideal assumptions, but this alone does not guarantee linearizability. Concurrent writes, sloppy quorums and repair behavior matter.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Example N=3, W=2, R=2: a read quorum intersects a completed write quorum in at least one replica. The client still needs version reconciliation and the system's documented consistency semantics.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 5. Repair mechanisms
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+- Read repair: update stale replicas during reads.
+- Anti-entropy: background comparison/repair of replica state.
+- Hinted handoff: temporarily store a write for an unavailable replica and deliver later.
+- Conflict resolution: determine a winning or merged value.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 6. Failure scenarios
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+Leader crash, network partition, replication lag, stale reads, split brain, conflicting updates and recovery from old replica snapshots. Failover must fence the old leader so it cannot continue accepting writes after a new leader takes over.
+
+## 7. Interview questions
+
+1. Why use read replicas? Scale reads and improve locality.
+2. Why can read replicas be stale? Async replication lag.
+3. Sync vs async replication? Sync waits for replication acknowledgement; async does not.
+4. What is quorum? A subset of replicas whose acknowledgements determine operation completion.
+5. Does R+W>N guarantee strong consistency? No; it ensures overlap under assumptions, but versioning, concurrency and protocol semantics matter.
+6. What is split brain? Multiple nodes believe they are authoritative leaders and accept conflicting writes.
+
+## 8. Exercise and answer
+
+A profile update must be visible immediately to the same user but other users can see it shortly later. **Answer:** write to leader and use session/read-your-writes routing for the updating user; other reads can use replicas if bounded staleness is acceptable. Document maximum lag and fallback if replica lag exceeds threshold.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Dynamo paper](https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html)
+- [PostgreSQL streaming replication](https://www.postgresql.org/docs/current/warm-standby.html)
+- *Designing Data-Intensive Applications*, replication chapter.
