@@ -1,59 +1,74 @@
-# Day 09 — Transactions, isolation and concurrency control
+# Day 09 — CDNs, Forward Proxies and Reverse Proxies
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Chapter standard:** standalone textbook chapter with first-principles explanation, practical system-design context, worked examples, interview questions, exercises and primary references.
 
-### Day 09 — Transactions, isolation and concurrency control
+## 1. Proxy mental model
 
-**Why it matters.** Transactions, isolation and concurrency control is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
-
-**Real-world problem.** Two buyers attempt to purchase the last unit of stock simultaneously.
-
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
-
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
-
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+A proxy is an intermediary that receives traffic and forwards it. A **forward proxy** acts on behalf of clients, commonly controlling outbound access. A **reverse proxy** sits in front of servers and receives inbound client traffic, then routes to backend services.
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ C[Client] --> F[Forward proxy] --> I[Internet destination]
+ U[Internet user] --> R[Reverse proxy] --> A[Application servers]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Reverse proxies commonly terminate TLS, route requests, compress responses, enforce limits, cache content and hide backend topology. They are not automatically API gateways: an API gateway usually adds API-specific concerns such as authentication, quotas, request transformation and developer-facing policies.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 2. CDN
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+A Content Delivery Network caches and serves content from edge locations closer to users. Static assets such as images, video segments, scripts and stylesheets are common candidates.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Typical flow:
+1. Client requests an asset.
+2. DNS/anycast/routing sends it to an edge point of presence.
+3. Edge checks its cache.
+4. On hit, edge returns the object.
+5. On miss, edge fetches from origin, may cache it, then returns it.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 3. Cache keys and cache control
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+A CDN cache key may include host, path and selected query/header values. If the key omits a representation-affecting dimension, users may receive the wrong variant. If it includes too many dimensions, hit ratio falls.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+HTTP directives include:
+- `Cache-Control: public` allows shared caches to store a response where other rules permit.
+- `private` prevents shared caches from storing it.
+- `max-age` defines freshness duration.
+- `no-store` says not to store.
+- `ETag` supports conditional revalidation.
+- `Vary` indicates request headers that affect representation.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+Do not cache personalized/private data at a shared edge unless the design explicitly and safely partitions it.
+
+## 4. Origin shielding and invalidation
+
+An origin shield is an additional cache layer that reduces repeated misses reaching the origin. Invalidation can use TTL expiry, purge APIs, versioned filenames or cache tags depending on the provider.
+
+Versioned asset names such as `app.abc123.js` make immutable caching safer: new content receives a new URL. For rapidly changing data, use shorter TTLs or revalidation.
+
+## 5. CDN capacity example
+
+Assume a video service serves 100 TB/day and the CDN hit ratio by bytes is 95%. Approximate origin egress is 5 TB/day (ignoring metadata, retries and protocol overhead). A 95% request hit ratio is not necessarily 95% byte hit ratio; measure both.
+
+## 6. Interview questions
+
+1. Why use a CDN? Lower latency, reduced origin load and global content delivery.
+2. What is cache poisoning? An attacker manipulates cache-key/request behavior so incorrect content is stored and served to other users.
+3. What should not be cached publicly? Personalized/private responses, secrets and content whose authorization varies per user unless the cache key and policy safely isolate them.
+4. CDN vs reverse proxy? A CDN is a distributed edge delivery/cache network; a reverse proxy is an intermediary in front of origin servers. A CDN often uses reverse proxies at edge.
+5. How invalidate content? TTL, purge, versioned URLs, cache tags and revalidation.
+
+## 7. Assignment with solution
+
+A user-specific profile endpoint is accidentally cached at a shared CDN. What is the fix?
+
+**Solution:** set appropriate private/no-store cache policy, ensure authorization is enforced at origin, purge contaminated cache entries, and review cache keys and CDN rules. Do not assume cookies automatically partition cache safely.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Cloudflare CDN learning center](https://www.cloudflare.com/learning/cdn/what-is-a-cdn/)
+- [MDN HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching)
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111)
 
-Use official product documentation to verify implementation details; use books and papers for the underlying concepts.
+## Self-check
+- [ ] I can distinguish forward proxy, reverse proxy and CDN.
+- [ ] I can explain cache key, TTL, ETag and invalidation.
+- [ ] I can identify risks of caching private data.
