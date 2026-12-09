@@ -1,530 +1,399 @@
-# Day 07 — API Design: REST, GraphQL and gRPC
+# Day 07 — How Do Applications Talk to a Backend? API Design Made Simple
 
-**Chapter standard:** standalone textbook chapter with first-principles explanation, practical system-design context, worked examples, interview questions, exercises and primary references.
+> **Today's goal:** Understand what an API is, how to design clear requests and responses, how REST, GraphQL and gRPC differ, and how to avoid common mistakes such as duplicate payments.
 
-## 1. API as a contract
+## 1. Imagine ordering food in a restaurant
 
-An API is a contract between a caller and a service. It defines operations, inputs, outputs, errors, authentication, compatibility and performance expectations. A good API makes correct use easy and invalid use difficult.
+You do not walk into the kitchen and change the cooking equipment yourself. You tell the waiter what you want. The waiter passes the order to the kitchen and brings the result back.
 
-Before choosing REST, GraphQL or gRPC, clarify the clients (browser, mobile, internal service, partner), data shape, latency budget, streaming needs, compatibility requirements and operational constraints.
+An API works in a similar way.
 
-## 2. REST
-
-REST is an architectural style built around resources and representations. HTTP provides methods, status codes, headers, caching and conditional requests. A practical resource-oriented API might be:
-- `GET /v1/products/123`
-- `POST /v1/orders`
-- `GET /v1/orders/456`
-- `PATCH /v1/users/me`
-
-Use nouns for resources and HTTP methods for operation semantics. A create request should validate inputs and return a resource identifier. Errors should have stable machine-readable codes and human-readable messages.
-
-Idempotency:
-- GET, PUT and DELETE are defined as idempotent in HTTP semantics (the intended effect of repeating is the same).
-- POST is not inherently idempotent. For payments or order creation, accept an idempotency key and persist the result associated with it.
-
-Pagination: offset pagination is simple but can become slow and unstable when rows are inserted/deleted. Cursor/keyset pagination uses a stable ordered key such as `created_at,id` and works better for large changing datasets.
-
-Versioning: prefer compatible additive changes where possible. Removing fields or changing meanings can break clients. Use explicit API versions when incompatible changes are unavoidable and publish a deprecation policy.
-
-## 3. GraphQL
-
-GraphQL exposes a typed schema and lets clients request a shaped graph of data. It is useful when many clients need different combinations of data and over-fetching/under-fetching is costly.
-
-Strengths:
-- client-selected fields;
-- typed schema and introspection;
-- one endpoint can compose multiple data sources;
-- subscriptions can model updates in supported implementations.
-
-Costs and risks:
-- resolver fan-out and N+1 queries;
-- query complexity and depth abuse;
-- caching is less straightforward than simple GET resource caching;
-- authorization must be enforced at object/field boundaries;
-- schema evolution and observability need discipline.
-
-Use batching/data-loader patterns to combine repeated lookups. Set query depth/complexity limits and timeouts.
-
-## 4. gRPC
-
-gRPC is an RPC framework commonly using Protocol Buffers and HTTP/2. It supports unary calls and client/server/bidirectional streaming. It is well suited to typed service-to-service contracts, efficient serialization and streaming.
-
-Protocol Buffers use field numbers as part of the wire format. Do not reuse deleted field numbers; evolve schemas compatibly. Define deadlines, cancellation and status semantics. gRPC is not automatically the best public browser API; browser support and gateway requirements matter.
-
-## 5. Comparison
-
-| Dimension | REST | GraphQL | gRPC |
-|---|---|---|---|
-| Typical interface | HTTP resources | Typed query graph | Typed RPC methods |
-| Payload | Usually JSON | Usually JSON | Protobuf by default |
-| Client controls fields | Limited by endpoint | Yes | Defined by method schema |
-| Streaming | Possible, not core | Subscriptions vary | First-class streaming |
-| Browser ergonomics | Excellent | Excellent with client tooling | Often needs gRPC-Web/gateway |
-| Caching | HTTP caching works naturally | Requires query-aware strategy | Usually application/proxy strategy |
-
-## 6. Example: product detail
-
-REST:
-`GET /products/42` returns product data. Separate calls may retrieve reviews and seller information.
-
-GraphQL:
-`query { product(id:"42") { name price seller { name } reviews(first:5) { rating } } }`
-
-gRPC:
-`GetProduct(GetProductRequest{id:42}) returns Product`
-
-The best choice depends on caller needs, internal topology and operational constraints, not fashion.
-
-## 7. API architecture and request flow
-
-```mermaid
-flowchart LR
- C[Web / Mobile / Service] --> G[Gateway]
- G --> A[API handler]
- A --> D[(Domain service / database)]
- A --> X[Other service]
- A --> O[Metrics, logs, traces]
-```
-
-Document authentication, authorization, rate limits, idempotency, timeout/deadline, retry semantics, pagination, error codes and version compatibility.
-
-## 8. Practical lab
-
-Design a simple order API:
-- create order with idempotency key;
-- retrieve order by ID;
-- list orders with cursor pagination;
-- cancel order with state validation.
-
-Implement one endpoint using a framework you know. Add tests for malformed input, unauthorized access, duplicate create, invalid state transition, pagination stability and timeout behavior.
-
-## 9. Interview questions
-
-1. When choose REST? Resource-oriented public APIs, browser compatibility and HTTP caching.
-2. When choose GraphQL? Many clients need different data shapes and composition justifies resolver complexity.
-3. When choose gRPC? Typed internal RPC, efficient serialization and streaming.
-4. How prevent GraphQL N+1? Batch resolver lookups, data loaders, query planning and complexity limits.
-5. How make POST idempotent? Client-supplied key, durable key/result record and atomic association with the business operation.
-6. Offset vs cursor pagination? Offset is simple but unstable/expensive at scale; cursor uses a stable ordered position.
-7. What is a deadline? The latest time by which a call is useful; propagate remaining budget to downstream calls.
-8. How evolve Protobuf safely? Add optional fields with new numbers, preserve old field numbers, and avoid incompatible type/semantic changes.
-
-## 10. Assignments with answers
-
-**A.** A mobile app and a web app need different combinations of product, seller and review fields. Which API style might help?  
-**Answer:** GraphQL can reduce over-fetching by letting clients request specific fields, provided query complexity, authorization and caching are handled.
-
-**B.** A payment create endpoint times out, then client retries. What is required?  
-**Answer:** An idempotency key with a durable server-side record and safe atomic processing; a retry must return the original operation result rather than create a second charge.
-
-**C.** A service needs bidirectional streaming between two backend components.  
-**Answer:** gRPC streaming is a strong candidate; define flow control, deadlines, reconnect semantics and message ordering.
-
-## Further reading
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
-- [GraphQL specification](https://spec.graphql.org/)
-- [gRPC documentation](https://grpc.io/docs/)
-- [Protocol Buffers documentation](https://protobuf.dev/)
-- [Fielding's REST dissertation](https://ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm)
-
-## Self-check
-- [ ] I can design a resource-oriented REST API.
-- [ ] I understand GraphQL resolver and N+1 risks.
-- [ ] I can explain gRPC/Protobuf and streaming.
-- [ ] I can design idempotency and cursor pagination.
-- [ ] I can justify API choice from client and workload requirements.
-
-
----
-
-# Textbook expansion: API contracts, implementation and operating at scale
-
-## 16. Start API design with use cases, not endpoint names
-
-Before writing routes, list the actors, use cases, business rules, and invariants.
-
-For an order service:
-
-| Actor | Use case | Important invariant |
-|---|---|---|
-| Customer | Create order | Customer can order only sellable items |
-| Customer | Read order | Customer can read only their own order |
-| Customer | Cancel order | Cancellation allowed only in defined states |
-| Payment service | Update payment result | One payment attempt has one final outcome |
-| Warehouse | Reserve inventory | Stock cannot be oversold |
-| Support agent | Inspect order | Access follows staff authorization policy |
-
-An invariant is a rule that must remain true even when requests race or services fail. Examples:
-- Quantity must be positive.
-- A paid order must have a successful payment record.
-- A cancelled order must not later become shipped.
-- The same idempotency key cannot create two logical orders.
-
-The API contract should make invalid transitions explicit rather than leaving behavior to accidental database implementation.
-
-## 17. Resource modeling and relationships
-
-A resource is a concept with identity and lifecycle. Avoid flattening every relationship into one giant response or one overloaded endpoint.
-
-Example resource graph:
+A mobile app asks a backend to do something. The backend processes the request and sends a response.
 
 ~~~mermaid
-erDiagram
-  CUSTOMER ||--o{ ORDER : places
-  ORDER ||--|{ ORDER_ITEM : contains
-  PRODUCT ||--o{ ORDER_ITEM : referenced_by
-  ORDER ||--o{ PAYMENT_ATTEMPT : has
-  ORDER ||--o{ SHIPMENT : fulfilled_by
+flowchart LR
+  A["Mobile app"] -->|"API request"| B["Backend"]
+  B --> C["Database / other services"]
+  C --> B
+  B -->|"API response"| A
 ~~~
 
-An order item should usually preserve a snapshot of product name and price at the time of purchase. If it only points to the current product record, historical order details can change when the catalogue is edited.
+API stands for **Application Programming Interface**. It is a set of rules that lets two software components communicate.
 
-### Resource identity
+For example, a shopping app may use APIs to:
+- Show products.
+- Log in.
+- Add an item to the cart.
+- Place an order.
+- Check delivery status.
 
-Use stable identifiers. Do not expose sequential database IDs if they reveal sensitive volume or enable easy enumeration without authorization. Random IDs reduce guessability but do not replace authorization checks.
+## 2. What makes a good API?
 
-## 18. State transitions and concurrency
+Imagine an app sends this request:
 
-A state machine is more reliable than scattered boolean flags.
+~~~http
+GET /products/123
+~~~
 
-Suppose two clients attempt to cancel and pay for the same order concurrently. The API needs a defined winner and an atomic state transition.
+It is asking for product number 123.
+
+The backend might reply:
+
+~~~json
+{
+  "id": "123",
+  "name": "Wireless Headphones",
+  "price": 2499,
+  "currency": "INR"
+}
+~~~
+
+A good API should make these things clear:
+- What URL should the app call?
+- What information must it send?
+- What information will it receive?
+- What happens if something goes wrong?
+- Does the user need to log in?
+- Is the user allowed to access this information?
+
+The API is a promise between the app and the backend. If the backend changes that promise unexpectedly, older app versions may stop working.
+
+## 3. REST: use URLs to represent things
+
+REST is a common way to design APIs using HTTP.
+
+Think of your application as a collection of things:
+- Users.
+- Products.
+- Orders.
+- Payments.
+
+These things are called **resources**.
+
+A simple REST API may look like this:
+
+| What you want | API request |
+|---|---|
+| See all products | GET /products |
+| See one product | GET /products/123 |
+| Create an order | POST /orders |
+| Update an address | PATCH /users/7 |
+| Delete a saved item | DELETE /saved-items/55 |
+
+Notice that the URL names the thing, and the HTTP method tells us what we want to do.
+
+## 4. Understand GET, POST, PUT, PATCH and DELETE
+
+- GET: Read information.
+- POST: Create something or submit an operation.
+- PUT: Replace a resource.
+- PATCH: Change part of a resource.
+- DELETE: Remove a resource.
+
+Example: You want to change only your phone number. PATCH is a natural choice because you are changing only one part of your profile.
+
+## 5. What happens when an API request fails?
+
+A good API should return a clear status code.
+
+| Code | Meaning | Example |
+|---|---|---|
+| 200 | Everything worked | Product returned |
+| 201 | Something was created | Order created |
+| 400 | Request is not valid | Quantity is missing |
+| 401 | Login/authentication problem | Token is invalid |
+| 403 | Not allowed | You cannot view another user's order |
+| 404 | Not found | Product does not exist |
+| 409 | Conflict | Product is no longer available |
+| 429 | Too many requests | Rate limit reached |
+| 500 | Unexpected server problem | Backend bug |
+| 503 | Service temporarily unavailable | Service is overloaded |
+
+Do not return a successful response if the operation did not actually succeed.
+
+## 6. A real example: create an order
+
+The app sends:
+
+~~~http
+POST /orders
+Content-Type: application/json
+
+{
+  "product_id": "phone-1",
+  "quantity": 1,
+  "address_id": "home-7"
+}
+~~~
+
+The backend should:
+1. Check who is making the request.
+2. Check that the product exists.
+3. Check that the quantity is valid.
+4. Check stock availability.
+5. Calculate the price using trusted server-side data.
+6. Create the order.
+7. Return the order ID and status.
+
+The app should not be allowed to decide the final product price or mark an order as paid. The backend must verify those facts.
 
 ~~~mermaid
 sequenceDiagram
-  participant C as Client
+  participant App as Shopping app
   participant API as Order API
   participant DB as Database
-  C->>API: Cancel order O
-  API->>DB: Update O only if status = PENDING_PAYMENT
-  DB-->>API: 1 row updated
-  API-->>C: 200 CANCELLED
-  Note over API,DB: Concurrent payment callback cannot blindly overwrite state
+  App->>API: Create order request
+  API->>API: Check login and input
+  API->>DB: Check product and stock
+  DB-->>API: Product available
+  API->>DB: Save order
+  DB-->>API: Order saved
+  API-->>App: 201 Created + order ID
 ~~~
 
-A common implementation uses a conditional update:
+## 7. A very important problem: duplicate requests
 
-~~~sql
-UPDATE orders
-SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
-WHERE id = :order_id
-  AND status = 'PENDING_PAYMENT';
-~~~
+Imagine you tap **Pay Now**. The app sends a request. The bank processes the payment, but the response gets lost because the network disconnects.
 
-If the affected row count is zero, the order was missing or no longer in the expected state. The service then reads current state and returns a conflict or appropriate result. The transition and any associated durable event/outbox record should be committed atomically when required.
+The app does not know whether the payment succeeded. You tap Pay Now again.
 
-## 19. Consistency between API response and asynchronous work
+Without protection, the system might charge you twice.
 
-An API that starts long-running work should not pretend the work is already complete.
+### Idempotency: make a repeated request safe
 
-For example:
-- POST /exports returns 202 Accepted.
-- The response includes an operation ID and a status URL.
-- The client polls GET /operations/{id}, or receives a webhook/event when finished.
+A common solution is an **idempotency key**.
+
+The app creates a unique key for one logical payment attempt and sends it with the request. If the same request is repeated with the same key, the backend returns the earlier result instead of creating a second payment.
 
 ~~~mermaid
 sequenceDiagram
-  participant C as Client
-  participant A as API
-  participant Q as Queue
-  participant W as Worker
-  participant D as Database
-  C->>A: POST /exports
-  A->>D: Create operation = QUEUED
-  A->>Q: Publish operation ID (reliably)
-  A-->>C: 202 + operation URL
-  Q->>W: Deliver job
-  W->>D: Mark RUNNING then SUCCEEDED/FAILED
-  C->>A: GET /operations/id
-  A->>D: Read operation status
-  A-->>C: Current status
+  participant App as Mobile app
+  participant API as Payment API
+  participant DB as Database
+  App->>API: Pay request + key K123
+  API->>DB: Save key and payment result
+  DB-->>API: Payment recorded
+  API-->>App: Payment successful
+  Note over App: Response is lost
+  App->>API: Retry with same key K123
+  API->>DB: Look up key K123
+  DB-->>API: Existing result
+  API-->>App: Return same payment result
 ~~~
 
-The queue publish and database write create a dual-write problem. A transactional outbox is one common solution: write the operation and outbox event in one database transaction; a publisher later sends the event and marks it delivered. Consumers should be idempotent because delivery can repeat.
+The key must be stored safely by the backend. It should be tied to the caller and request details. Reusing the same key with a different payment request should be rejected.
 
-## 20. Authentication versus authorization
+## 8. Pagination: do not send a million records at once
 
-- **Authentication:** Who is making the request?
-- **Authorization:** Is that caller allowed to perform this operation on this resource?
+Imagine the app has 2 million orders. It would be wasteful to return all orders in one response.
 
-A valid access token does not imply permission to read every order. Authorization must include resource ownership, tenant boundaries, roles, scopes, and business state where relevant.
+Instead, return a small page:
+
+\`GET /orders?limit=20\`
+
+The response can contain 20 orders and a next-page token.
 
 ~~~mermaid
 flowchart TD
-  A["Incoming request"] --> B["Authenticate credential"]
-  B --> C{"Credential valid?"}
-  C -->|No| D["401"]
-  C -->|Yes| E["Load target resource"]
-  E --> F["Authorize caller against resource + action"]
-  F --> G{"Allowed?"}
-  G -->|No| H["403 or concealed 404"]
-  G -->|Yes| I["Validate business state"]
-  I --> J["Execute operation"]
+  A["App asks for first 20 orders"] --> B["Backend returns 20 orders"]
+  B --> C["Backend returns next-page token"]
+  C --> D["App asks for next page"]
+  D --> E["Backend returns next 20 orders"]
 ~~~
 
-Never rely on the client to hide buttons or avoid sending another user's identifier. Every server request must enforce authorization.
+Two common methods:
+- **Offset:** Ask for records starting from a position, such as offset 40.
+- **Cursor:** Ask for records after a saved position. This is often better for large feeds that keep changing.
 
-## 21. Idempotency implementation design
+## 9. REST, GraphQL and gRPC: three ways to communicate
 
-An idempotency record might contain:
+You do not need to use all three in every project.
 
-| Field | Purpose |
-|---|---|
-| principal_id | Caller/account scope |
-| operation | Endpoint or business action |
-| key | Client-supplied idempotency key |
-| request_hash | Detect same key with different payload |
-| state | IN_PROGRESS / COMPLETED / FAILED |
-| response_status | Original status code |
-| response_body | Original safe response or reference |
-| created_at / expires_at | Retention and cleanup |
+### REST
 
-Create a unique constraint over principal, operation, and key. Claim the key and create the business operation within a transaction or a carefully designed state protocol.
+The app asks for a resource using HTTP methods and URLs.
 
-Important edge cases:
-- Two duplicate requests arrive simultaneously.
-- The first process crashes after claiming the key.
-- The operation succeeds but the response cannot be persisted.
-- A client reuses the key with a different body.
-- A key expires while a client is still retrying.
-- The downstream payment provider has its own idempotency behavior.
+Example: \`GET /products/123\`.
 
-A simple in-memory map is not sufficient in a multi-instance production service.
+Good when:
+- You have clear resources.
+- You want a simple public API.
+- Standard HTTP tools and caching are useful.
 
-## 22. API versioning and schema evolution in detail
+### GraphQL
 
-### Additive evolution
+The app asks for exactly the fields it wants.
 
-Usually safer:
-- Add an optional response field.
-- Add a new resource or endpoint.
-- Add an optional request field with a well-defined default.
-- Add a new enum value only if clients are designed to tolerate unknown values.
+Example:
 
-Potentially breaking:
-- Remove or rename a field.
-- Change number to string or change units.
-- Make an optional request field required.
-- Change nullability.
-- Change sorting or pagination semantics.
-- Reinterpret a status value.
-
-Even adding an enum value can break clients that use exhaustive switch statements. Treat enums as open sets unless clients can be guaranteed to update together.
-
-### Deprecation process
-
-1. Identify clients using the old behavior.
-2. Publish a deprecation date and migration guide.
-3. Add telemetry to observe usage.
-4. Provide a replacement.
-5. Notify known integrators.
-6. Remove only after usage and support policy permit.
-
-## 23. Contract-first development and OpenAPI
-
-OpenAPI describes HTTP API paths, operations, parameters, request bodies, responses, and security requirements. It can drive documentation, client generation, mock servers, and contract validation.
-
-A small OpenAPI fragment:
-
-~~~yaml
-openapi: 3.1.0
-info:
-  title: Orders API
-  version: 1.0.0
-paths:
-  /v1/orders/{order_id}:
-    get:
-      summary: Get an order
-      parameters:
-        - name: order_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Order found
-        "404":
-          description: Order not found
+~~~graphql
+query {
+  product(id: "123") {
+    name
+    price
+  }
+}
 ~~~
 
-A schema is only useful if it matches runtime behavior. Add tests that validate actual responses against the published contract.
+Good when:
+- A screen needs information from many related resources.
+- Different clients need different fields.
+- You want a typed data schema.
 
-## 24. GraphQL execution model and performance controls
+But a badly written GraphQL query can make too many database calls. The backend must limit expensive queries and check permissions.
 
-GraphQL requests are parsed, validated against a schema, and executed through resolvers. A resolver fetches a field's value. Nested fields can cause a large number of backend calls if resolver execution is not planned.
+### gRPC
 
-### N+1 problem
+Services call named methods using a defined data format, commonly Protocol Buffers.
 
-A query asks for 100 users and each user's latest 5 posts. A naive implementation may execute:
-- One query for 100 users.
-- One query per user to load posts.
-- Total: 101 queries.
+A simplified example:
 
-Batching/data-loader patterns collect IDs and fetch related records in one query or a small number of batched queries.
+~~~protobuf
+service ProductService {
+  rpc GetProduct(GetProductRequest) returns (Product);
+}
+~~~
 
-Controls to consider:
-- Maximum query depth.
-- Complexity/cost scoring.
-- Pagination required for collections.
-- Request timeout and cancellation.
-- Per-user rate limits.
-- Field-level authorization.
-- Resolver-level tracing.
-- Persisted/allow-listed queries for sensitive workloads.
+Good when:
+- Backend services talk to each other.
+- You want strongly defined request/response types.
+- You need streaming communication.
 
-GraphQL does not remove backend complexity. It moves some response-shaping flexibility to the client and requires deliberate execution governance.
+| REST | GraphQL | gRPC |
+|---|---|---|
+| Resource URLs | Client chooses fields | Calls a named method |
+| Commonly JSON | Commonly JSON | Commonly Protocol Buffers |
+| Great general-purpose API | Flexible data fetching | Strong internal service communication |
 
-## 25. gRPC schema evolution and deadlines
+## 10. A tiny API you can run
 
-Protocol Buffers use field numbers as stable wire identifiers. Never reuse a field number after deleting a field; reserve deleted numbers/names where appropriate. Add optional/new fields compatibly and follow protobuf's evolution rules.
+Install FastAPI:
 
-gRPC calls should use deadlines. Without a deadline, a client can wait indefinitely for a stuck server. Propagate remaining deadline to downstream calls so a request does not outlive the caller's budget.
+~~~bash
+pip install fastapi uvicorn
+~~~
 
-Use status codes intentionally:
-- INVALID_ARGUMENT
-- UNAUTHENTICATED
-- PERMISSION_DENIED
-- NOT_FOUND
-- ALREADY_EXISTS
-- FAILED_PRECONDITION
-- RESOURCE_EXHAUSTED
-- DEADLINE_EXCEEDED
-- UNAVAILABLE
-- INTERNAL
+Create \`app.py\`:
 
-Do not translate every failure to INTERNAL; meaningful status semantics help clients decide whether to retry.
+~~~python
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from uuid import uuid4
 
-## 26. API observability
+app = FastAPI()
 
-Measure:
-- Request count by route/method/status.
-- Latency percentiles, especially p95/p99.
-- Error rate by stable error code.
-- Timeout and retry count.
-- Rate-limit rejections.
-- Payload size.
-- Dependency latency.
-- Idempotency duplicate hits and conflicts.
-- Client/app version distribution.
+orders = {}
 
-Avoid high-cardinality metric labels such as raw user IDs, order IDs, or arbitrary URLs. Put identifiers in structured logs/traces with access controls, not as metric dimensions.
+class NewOrder(BaseModel):
+    product_id: str
+    quantity: int = Field(ge=1, le=10)
 
-Use a request/correlation ID across gateway, application, queue, and downstream services. Do not trust a client-provided ID blindly; validate length/format or generate a server-side ID.
+@app.post("/orders", status_code=201)
+def create_order(request: NewOrder):
+    order_id = str(uuid4())
 
-## 27. Testing strategy for APIs
+    order = {
+        "id": order_id,
+        "product_id": request.product_id,
+        "quantity": request.quantity,
+        "status": "CREATED"
+    }
 
-A robust API test suite includes:
+    orders[order_id] = order
+    return order
 
-1. **Unit tests:** Business rules and validation.
-2. **Integration tests:** Database, queue, cache, and provider boundaries.
-3. **Contract tests:** Request/response compatibility with consumers.
-4. **Authorization tests:** Cross-user and cross-tenant access attempts.
-5. **Concurrency tests:** Duplicate requests and competing state transitions.
-6. **Load tests:** Throughput, latency, and saturation behavior.
-7. **Fault tests:** Timeouts, duplicate messages, partial dependency failure.
-8. **Compatibility tests:** Older supported clients and schema versions.
+@app.get("/orders/{order_id}")
+def get_order(order_id: str):
+    if order_id not in orders:
+        raise HTTPException(status_code=404, detail="Order not found")
 
-Test negative cases deliberately. Many severe API vulnerabilities are authorization failures rather than happy-path bugs.
+    return orders[order_id]
+~~~
 
-## 28. Practical project: build a reliable order API
+Run it:
 
-Extend the earlier FastAPI lab in this order:
+~~~bash
+uvicorn app:app --reload
+~~~
 
-**Milestone A — Domain and persistence**
-- Define Customer, Product, Order, OrderItem, PaymentAttempt.
-- Store orders in a relational database.
-- Use transactions for order creation and state transitions.
-- Snapshot product price/name into order items.
+Open \`http://127.0.0.1:8000/docs\` in your browser. You can try creating and reading orders.
 
-**Milestone B — Contract**
-- Publish OpenAPI schema.
-- Add cursor pagination to list orders.
-- Use stable error codes.
-- Include request IDs.
-- Document all status codes.
+### Understand the code
 
-**Milestone C — Security**
-- Add authentication.
-- Enforce ownership on every read/update.
-- Add role/tenant checks.
-- Validate every field and bound payload sizes.
+- \`FastAPI()\`: Creates the API application.
+- \`@app.post("/orders")\`: Runs this function when a POST request comes to /orders.
+- \`NewOrder\`: Describes the data the client must send.
+- \`Field(ge=1, le=10)\`: Quantity must be between 1 and 10.
+- \`uuid4()\`: Creates a unique order ID.
+- \`@app.get(...)\`: Reads an order.
+- \`HTTPException(404)\`: Tells the client that the order does not exist.
 
-**Milestone D — Reliability**
-- Add idempotency-key persistence with a unique constraint.
-- Add operation state for asynchronous payment processing.
-- Use an outbox for durable event publication.
-- Add bounded retries and deadlines.
+This is a learning version. Data is lost when the program stops. A real service needs a database, login, permissions, safe retries, and tests.
 
-**Milestone E — Testing and operations**
-- Test duplicate concurrent order requests.
-- Test cancel-versus-pay race.
-- Test a lost response after commit.
-- Add metrics, logs, traces, and dashboards.
-- Load test pagination and order creation.
+## 11. Security: never trust the app blindly
 
-### Acceptance criteria
+A mobile app runs on a user's device. A user can change the app or send requests manually.
 
-- Two simultaneous requests with the same key create one logical order.
-- Reusing a key with a different payload returns a conflict.
-- A user cannot read another user's order.
-- Invalid state transitions are rejected.
-- API errors contain stable codes and request IDs.
-- Pagination does not return duplicate records under the documented ordering behavior.
-- A worker can process a queued event more than once without duplicating the business effect.
+The backend must check:
+- Is the user logged in?
+- Does this user own the order?
+- Is the quantity valid?
+- Is the price correct?
+- Is the requested action allowed in the current order state?
 
-## 29. Extended interview questions
+Never assume that hiding a button in the app is enough to protect an operation.
 
-**Q9. Why is an API contract more than an endpoint URL?**  
-It includes method semantics, schemas, status codes, errors, authentication, authorization, pagination, versioning, rate limits, and operational expectations.
+## 12. Interview questions with simple answers
 
-**Q10. How do you prevent an order from being both cancelled and paid?**  
-Model allowed transitions explicitly and enforce them atomically, for example with conditional updates or optimistic concurrency. Payment callbacks must verify current state and reconcile races.
+**Q1. What is an API?**  
+A set of rules that allows one software component to request work or information from another.
 
-**Q11. How do you make an asynchronous API reliable?**  
-Persist an operation record, return 202 with an operation resource, publish work through a durable mechanism such as an outbox, make consumers idempotent, and expose status.
+**Q2. What is REST?**  
+A common API design style that uses resources, URLs, and HTTP methods.
 
-**Q12. Why is a random ID not authorization?**  
-An ID can be difficult to guess but can still leak through logs, URLs, screenshots, or other channels. The server must check whether the caller is allowed to access the resource.
+**Q3. What is the difference between POST and GET?**  
+GET reads information. POST submits data or creates/processes an operation.
 
-**Q13. What is the GraphQL N+1 problem?**  
-Nested field resolvers can issue one query per parent object. Batching and data-loader patterns aggregate related fetches.
+**Q4. Why is pagination important?**  
+It avoids sending too much data in one response and reduces work for the server and database.
 
-**Q14. Why do gRPC clients need deadlines?**  
-A deadline bounds how long a call can consume resources and lets downstream operations stop when the caller no longer needs the result.
+**Q5. What is idempotency?**  
+Repeating the same operation with the same key does not create the effect twice. It is especially important for payments and order creation.
 
-**Q15. Why can adding an enum value be a breaking change?**  
-Clients with exhaustive enum handling may fail when an unknown value arrives. Clients should be designed to tolerate future values where possible.
+**Q6. When might you choose GraphQL?**  
+When different screens need different combinations of related data and client-selected fields are useful.
 
-## 30. Additional assignments with worked answers
+**Q7. When might you choose gRPC?**  
+For communication between backend services when typed contracts and efficient communication are useful.
 
-### Assignment 5 — Design an order status endpoint
+## 13. Exercises with answers
 
-**Worked answer:** Use GET /v1/orders/{id} for the order representation. If payment or fulfillment updates asynchronously, include explicit status and timestamps, but do not expose internal service states. Enforce ownership and document consistency delay. If clients need only status, a lightweight status subresource can reduce payload size.
+### Exercise 1: Design an API to show a user's orders
 
-### Assignment 6 — Prevent a cross-tenant data leak
+**Answer:** Use GET /orders. The backend must identify the logged-in user and return only that user's orders. Add pagination for large lists.
 
-**Worked answer:** Derive tenant identity from the authenticated principal, not from an untrusted request field. Every database query must be scoped to the authorized tenant. Add tests where tenant A attempts to access tenant B's object by changing the identifier. Apply the same checks to nested resources and exports.
+### Exercise 2: The app sends the same payment twice
 
-### Assignment 7 — Handle a payment provider timeout
+**Answer:** Use an idempotency key. Save the key and operation result on the backend. A retry with the same key should return the existing result.
 
-**Worked answer:** Mark the payment attempt as UNKNOWN/PENDING_RECONCILIATION rather than FAILED if the provider may have processed it. Query provider status using a stable provider reference or idempotency key. Do not create a new charge until the original outcome is known or a provider-supported idempotent retry is safe.
+### Exercise 3: User A changes the order ID in the URL to User B's order
 
-### Assignment 8 — Design a GraphQL query-cost policy
+**Answer:** The backend must check ownership for every request. Knowing an order ID is not permission to read that order.
 
-**Worked answer:** Assign a cost to fields, multiply collection costs by bounded page size, cap depth and total cost, require pagination for lists, and apply per-user budgets. Instrument actual resolver work because static query cost is an estimate, not a perfect predictor.
+### Exercise 4: The app needs only product name and price
 
-## 31. Mastery checklist
+**Answer:** A simple REST endpoint can return those fields. GraphQL may also be suitable if the application already uses it and clients need flexible field selection. Choose the simplest API that fits the product.
 
-You should be able to translate use cases into resource models, identify invariants, design state transitions, choose pagination, create stable error formats, implement idempotency under concurrency, explain backward compatibility, secure object-level authorization, compare REST/GraphQL/gRPC, and outline an end-to-end reliable order API.
+## 14. What you should be able to explain
 
-## 32. Further primary references
+- What an API does.
+- How a request and response look.
+- Common HTTP methods and status codes.
+- Why pagination is needed.
+- Why payment retries can be dangerous.
+- What an idempotency key does.
+- The basic difference between REST, GraphQL and gRPC.
 
-- Fielding dissertation — REST architectural style: https://www.ics.uci.edu/~fielding/pubs/dissertation/top.htm
-- RFC 9110 — HTTP Semantics: https://www.rfc-editor.org/rfc/rfc9110
-- RFC 9457 — Problem Details for HTTP APIs: https://www.rfc-editor.org/rfc/rfc9457
-- OpenAPI Specification: https://spec.openapis.org/oas/latest.html
-- GraphQL specification: https://spec.graphql.org/
-- gRPC documentation: https://grpc.io/docs/
-- Protocol Buffers guides: https://protobuf.dev/programming-guides/
-- OWASP API Security Top 10: https://owasp.org/www-project-api-security/
-- Google API design guide: https://cloud.google.com/apis/design
+## 15. Chapter recap
+
+An API is the agreed way for an app and backend to communicate. A good API has clear requests, responses, errors, and security checks. Pagination controls large responses. Idempotency protects important operations from duplicate requests. REST, GraphQL and gRPC are different tools for different communication needs.
