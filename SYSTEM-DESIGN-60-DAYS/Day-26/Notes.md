@@ -1,57 +1,56 @@
-# Day 26 — API gateway, BFF and service mesh
+# Day 26 — Clocks, Ordering, Gossip, Heartbeats and Split Brain
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the distributed-systems guarantee, identify assumptions and failure cases, and defend the design in an interview.
 
-### Day 26 — API gateway, BFF and service mesh
+## 1. Physical clocks are imperfect
 
-**Why it matters.** API gateway, BFF and service mesh is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Machines have wall clocks that can differ due to drift, synchronization error and adjustments. A timestamp from machine A cannot always prove an event happened before a timestamp from machine B. Use monotonic clocks for measuring elapsed durations and logical clocks for causal ordering.
 
-**Real-world problem.** Mobile, web and partner clients need different API compositions and policies.
+## 2. Lamport clocks
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+Each process maintains a counter:
+- increment before each local event;
+- attach counter to sent messages;
+- on receive, set counter to max(local, received)+1.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+If event A happened-before B, Lamport clock(A) < clock(B). The reverse is not necessarily true: a smaller timestamp does not prove causality.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. Vector clocks
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+Vector clocks track a counter per participant. They can identify causally related vs concurrent updates. If neither vector is component-wise less than the other, events are concurrent. This is useful for conflict detection but vectors grow with participant count and membership changes are difficult.
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 4. Gossip and heartbeats
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+Heartbeats periodically indicate a node is responsive. Missing heartbeat does not prove failure; the network or node may be delayed. Gossip spreads membership and health information peer-to-peer, scaling better than every node polling a central coordinator. SWIM-like protocols separate failure detection from membership dissemination.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 5. Ordering
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Distinguish:
+- total order: all participants observe one common order;
+- per-key/partition order: events for one entity are ordered;
+- causal order: cause precedes effect;
+- arrival order: order observed by one receiver.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+Global total order is expensive. Most systems need only per-account, per-order or per-conversation ordering.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+## 6. Split brain
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+A partition can cause two sides to believe they are primary. Prevent conflicting writes with quorum-based leadership, epochs/terms, fencing tokens and explicit failover policy. A timeout alone cannot safely establish exclusive ownership.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## 7. Interview questions
+
+1. Why can't wall clock order distributed events? Clock skew and drift.
+2. What does Lamport clock guarantee? If A happens-before B, L(A)<L(B); not converse.
+3. What do vector clocks add? Detect concurrency/causal relationships.
+4. What is gossip? Peer-to-peer dissemination of membership/state.
+5. Does missed heartbeat mean dead? No, only suspected unreachable.
+6. How prevent split brain? Quorum, term/epoch and fencing enforced by resource.
+
+## 8. Exercise and answer
+
+Two offline replicas edit the same profile field. Their vector clocks are incomparable. **Answer:** updates are concurrent; apply a domain conflict policy, preserve both versions for resolution or use a mergeable data type. Do not blindly assume latest wall-clock timestamp is correct.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Lamport: Time, Clocks and the Ordering of Events](https://lamport.azurewebsites.net/pubs/time-clocks.pdf)
+- [SWIM membership protocol paper](https://www.cs.cornell.edu/projects/ladis2009/papers/LADIS2009-final.pdf)
+- [Jepsen consistency models](https://jepsen.io/consistency)
