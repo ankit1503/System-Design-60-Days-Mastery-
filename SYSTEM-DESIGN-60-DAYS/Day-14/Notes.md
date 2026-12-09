@@ -1,57 +1,68 @@
-# Day 14 — Distributed caching and cache consistency
+# Day 14 — ACID Transactions, Isolation Levels and Concurrency Control
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Understand the storage model, reason from access patterns, calculate the relevant trade-offs and explain the design in an interview.
 
-### Day 14 — Distributed caching and cache consistency
+## 1. Why transactions matter
 
-**Why it matters.** Distributed caching and cache consistency is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A transaction groups operations into one logical unit. A bank transfer must debit one account and credit another; exposing only one side violates the business invariant.
 
-**Real-world problem.** Several application instances cache the same user profile and must handle invalidation.
+ACID:
+- **Atomicity:** all transaction effects commit or none do.
+- **Consistency:** committed transactions preserve declared invariants.
+- **Isolation:** concurrent transactions behave according to the selected isolation guarantee.
+- **Durability:** committed data survives failures within the database's guarantee.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+ACID does not automatically make every application invariant correct; constraints and transaction boundaries must be designed.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+## 2. Example transfer
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
-
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+```sql
+BEGIN;
+UPDATE accounts SET balance = balance - 100 WHERE id = 1;
+UPDATE accounts SET balance = balance + 100 WHERE id = 2;
+COMMIT;
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+In practice validate sufficient funds, use constraints, check affected rows and handle concurrent transfers safely. Never perform a network call to a payment provider while holding a database transaction open unless the design explicitly accepts the lock duration and failure behavior.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 3. Isolation anomalies
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+- Dirty read: read uncommitted data from another transaction.
+- Non-repeatable read: same row read twice gives different committed values.
+- Phantom: repeating a predicate query sees new/deleted matching rows.
+- Lost update: concurrent writes overwrite each other.
+- Write skew: transactions read overlapping state and update different rows, jointly violating an invariant.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Isolation level names differ somewhat by database implementation. Understand the actual engine semantics, not only the label.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 4. Common isolation levels
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+- Read uncommitted: may permit dirty reads in systems that implement it.
+- Read committed: each statement sees committed data as of its snapshot; repeated statements may differ.
+- Repeatable read: repeated reads are stable according to engine semantics; some systems still permit anomalies such as write skew.
+- Serializable: outcome is equivalent to some serial order; may use locks or serialization validation and may abort transactions that must be retried.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+MVCC (multi-version concurrency control) keeps versions so readers can often proceed without blocking writers. It does not remove all contention or serialization conflicts.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## 5. Optimistic vs pessimistic concurrency
+
+Optimistic concurrency reads a version and updates only if it has not changed:
+`UPDATE inventory SET quantity=quantity-1, version=version+1 WHERE sku=? AND version=? AND quantity>0`
+Check affected rows. Pessimistic concurrency locks rows before changing them. Choose based on contention and correctness needs.
+
+## 6. Interview questions
+
+- ACID meaning? Atomicity, consistency, isolation and durability.
+- Why use serializable? Protect invariants from concurrency anomalies, at possible cost of aborts/throughput.
+- What is MVCC? Multi-version storage allowing snapshots and reducing reader/writer blocking.
+- How prevent lost updates? Atomic conditional updates, row locks, version checks or serializable transactions.
+- Why keep transactions short? Reduce lock duration, contention and deadlock probability.
+
+## 7. Exercise and solution
+
+Two customers buy the last item. **Solution:** perform an atomic conditional decrement (quantity > 0) and check exactly one row was updated; or lock the inventory row within a transaction. Do not read quantity in application code and later write a stale value.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [PostgreSQL transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+- [PostgreSQL explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+- *Designing Data-Intensive Applications*, transactions chapter.
