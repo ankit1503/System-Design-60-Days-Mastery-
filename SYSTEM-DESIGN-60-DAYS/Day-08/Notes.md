@@ -1,205 +1,270 @@
-# Day 08 — Real-Time Communication: WebSockets, Long Polling and SSE
+# Day 08 — How to Send Live Updates: Polling, SSE and WebSockets
 
-**Chapter standard:** standalone textbook chapter with first-principles explanation, practical system-design context, worked examples, interview questions, exercises and primary references.
+> **Today's goal:** Understand how an app can receive new information without asking the server again and again. We will compare polling, long polling, Server-Sent Events and WebSockets using a chat app and a live order tracker.
 
-## 1. Why real-time communication is different
+## 1. The problem: how does the phone know something changed?
 
-Traditional request/response works when a client asks and the server responds. Chat, live dashboards, multiplayer applications and collaborative tools also need the server to deliver updates when the client has not just made a request.
+Imagine you order food. You want to see:
+- Order confirmed.
+- Restaurant preparing food.
+- Delivery partner assigned.
+- Food picked up.
+- Food delivered.
 
-Three common choices are long polling, Server-Sent Events (SSE) and WebSockets. They differ in directionality, connection lifecycle, browser support, infrastructure needs and message semantics.
+You do not want to close and reopen the app every few seconds to check.
 
-## 2. Long polling
+The server needs a way to send new information to the app. This is called **real-time communication**. "Real-time" usually means very quickly, not literally zero delay.
 
-The client sends an HTTP request. The server holds it until an event is available or a timeout occurs, then responds. The client immediately opens the next request.
+## 2. Option 1: Polling — keep asking the server
 
-Advantages: works with ordinary HTTP infrastructure and is relatively simple. Disadvantages: repeated request overhead, server-held requests and reconnect races.
+Polling is the simplest idea.
 
-Use it when update frequency is low and compatibility/simplicity matters more than connection efficiency.
-
-## 3. Server-Sent Events (SSE)
-
-SSE is a server-to-client event stream over HTTP. The client opens an EventSource connection and the server sends text events. It supports event IDs and automatic reconnect behavior in browsers.
-
-Good for notifications, dashboards and progress updates where communication is primarily one-way. The client sends commands using normal HTTP endpoints.
-
-Consider proxy buffering, idle timeouts, connection limits, reconnect behavior, event IDs and replay support.
-
-## 4. WebSockets
-
-WebSockets begin with an HTTP upgrade (in common HTTP/1.1 deployments) and then provide a persistent full-duplex channel. Both client and server can send messages over the connection.
-
-Good for chat, presence, collaborative editing, multiplayer and interactive control. The application still needs to define message schema, authentication, authorization, ordering, acknowledgements, replay, heartbeat and backpressure.
-
-## 5. Comparison
-
-| Feature | Long polling | SSE | WebSocket |
-|---|---|---|---|
-| Direction | Client request, server response | Server → client | Full duplex |
-| Connection | Repeated held HTTP requests | Long-lived HTTP stream | Persistent upgraded connection |
-| Browser API | Fetch/XHR | EventSource | WebSocket |
-| Best fit | Infrequent updates | One-way event stream | Interactive two-way messaging |
-| Main concerns | Request churn and timeout | Proxy buffering/reconnect | Connection state, fanout and backpressure |
-
-## 6. Architecture for real-time delivery
-
-```mermaid
-flowchart LR
- C[Mobile / Browser] --> GW[Realtime gateway]
- GW --> REG[(Connection registry)]
- GW <--> BUS[(Pub/Sub or event stream)]
- BUS --> W[Message workers]
- W --> DB[(Message store)]
- W --> PUSH[Push provider for offline users]
-```
-
-A gateway owns live connections, but it should not necessarily own durable message history. Store messages durably, publish events, and route to the gateway holding the recipient connection. If the recipient is offline, queue/persist and deliver on reconnect.
-
-## 7. Reconnect, ordering and delivery
-
-Networks change. Mobile devices sleep, switch Wi-Fi/cellular and lose connections. A robust client should:
-- reconnect with exponential backoff and jitter;
-- send last-seen event/message ID;
-- deduplicate repeated messages;
-- recover missed events from durable storage;
-- acknowledge receipt where the product needs delivery status.
-
-Do not promise exactly-once delivery from a socket. A connection can break after server send but before the client processes the message. Use message IDs, acknowledgements and idempotent processing.
-
-## 8. Capacity considerations
-
-Long-lived connections consume file descriptors, memory and connection state. If there are 1 million online clients and each connection consumes 20 KB of effective memory, connection state alone is approximately 20 GB across the fleet, before application buffers and runtime overhead. Measure actual memory per connection and distribute connections across gateways.
-
-Fanout can dominate: one message to a group of 100,000 recipients creates much more work than one point-to-point message. Apply backpressure and define behavior for slow consumers.
-
-## 9. Interview questions
-
-1. When choose SSE? Primarily one-way server-to-client updates.
-2. When choose WebSockets? Full-duplex low-latency interaction.
-3. Does WebSocket guarantee durable delivery? No; persist messages and implement acknowledgements/replay.
-4. Why heartbeats? Detect stale connections and keep intermediary idle timeouts from silently expiring connections.
-5. How handle reconnect? Backoff/jitter, resume token/last event ID, dedupe and replay.
-6. What is backpressure? A slow consumer cannot process data as fast as it arrives; bound buffers and slow/drop/disconnect according to policy.
-7. How scale one million connections? Multiple gateways, connection-aware routing, shared registry/pub-sub and durable message storage.
-
-## 10. Assignment and solution
-
-**Scenario:** build live order tracking. The server sends status updates; the client rarely sends commands.
-
-**Solution:** SSE is a good starting choice. Use authenticated SSE connection, event IDs, durable order-status history and normal HTTP commands. If the product later needs bidirectional low-latency interaction, consider WebSockets. Ensure reconnect can replay events after last ID.
-
-## Further reading
-- [RFC 6455 — WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455)
-- [WHATWG Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
-- [MDN WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API)
-- [Google Cloud Load Balancing — WebSocket support](https://docs.cloud.google.com/load-balancing/docs/https)
-
-## Self-check
-- [ ] I can choose between long polling, SSE and WebSockets.
-- [ ] I can design reconnect and replay.
-- [ ] I understand connection memory and fanout.
-- [ ] I can explain why sockets do not provide exactly-once business delivery.
-
-
----
-
-## Advanced chapter: operating real-time connections
-
-### 1. Choose the transport from the interaction pattern
-
-~~~mermaid
-flowchart TD
-  A["Need server-to-client updates?"] --> B{"Must client send anytime?"}
-  B -->|Yes| C["WebSocket"]
-  B -->|No| D{"Updates are one-way and event-like?"}
-  D -->|Yes| E["SSE"]
-  D -->|No| F["Long polling or ordinary polling"]
-~~~
-
-| Mechanism | Direction | Connection behavior | Strong fit |
-|---|---|---|---|
-| Polling | Client asks repeatedly | Repeated short requests | Infrequent updates |
-| Long polling | Client asks; server waits | Request held until event/timeout | Simple near-real-time updates |
-| SSE | Server to client | Persistent HTTP response stream | Notifications, dashboards |
-| WebSocket | Full duplex | Persistent upgraded connection | Chat, collaboration, interactive apps |
-
-WebSocket is not automatically the best choice for every live feature. If the server only needs to publish updates, SSE can be simpler and works naturally with HTTP semantics.
-
-### 2. WebSocket lifecycle
+Every 5 seconds, the app asks:
+"Has my order status changed?"
 
 ~~~mermaid
 sequenceDiagram
-  participant C as Browser / app
-  participant E as Edge proxy
-  participant S as WebSocket service
-  C->>E: HTTP upgrade request
-  E->>S: Forward upgrade
-  S-->>C: 101 Switching Protocols
-  Note over C,S: Persistent bidirectional channel
-  C->>S: Client message
-  S-->>C: Server event
-  S-->>C: Ping / heartbeat
-  C-->>S: Pong
-  C->>S: Close frame
-  S-->>C: Close frame
+  participant App as Mobile app
+  participant S as Server
+  loop Every 5 seconds
+    App->>S: Any new order status?
+    S-->>App: No change / New status
+  end
 ~~~
 
-The initial handshake is HTTP-based. After upgrade, frames travel over the connection. A reverse proxy must support WebSocket upgrades and suitable idle timeouts. Authentication can occur during the handshake or through a carefully designed application message, but do not accept unauthenticated subscriptions.
+**Good points:**
+- Very simple.
+- Works with ordinary HTTP requests.
+- Easy to understand and debug.
 
-### 3. SSE framing and reconnect behavior
+**Problems:**
+- Many requests may be made even when nothing changes.
+- Updates may be delayed until the next poll.
+- Large numbers of users create unnecessary traffic.
 
-SSE uses a text stream with event fields such as event, id, retry, and data. The browser EventSource API can reconnect automatically. The server can send an event ID; the client reconnects with Last-Event-ID so the server can resume from a known position if it retains events.
+Example: 100,000 users poll every 5 seconds.
 
-SSE is one-way from server to client. Client actions use normal HTTP requests. This separation can simplify authorization, caching, and observability.
+Requests per second = 100,000 ÷ 5 = 20,000 requests/second.
 
-### 4. Heartbeats, presence and dead connections
+Most of those requests may simply ask "Anything new?" and receive "No."
 
-A TCP connection can remain apparently established after a mobile device loses connectivity. Use application-level heartbeats or transport keepalives, idle timeouts, and cleanup logic. A heartbeat proves recent liveness, not that a user is actively looking at the screen.
+## 3. Option 2: Long polling — ask and wait
 
-Presence should be modeled with leases/expiry rather than a permanent online boolean. A device can disappear without sending a clean disconnect.
+Instead of asking every 5 seconds, the app asks once and the server waits until:
+- New information is available, or
+- A timeout is reached.
 
-### 5. Scaling persistent connections
+Then the server replies. The app immediately makes another request.
+
+~~~mermaid
+sequenceDiagram
+  participant App as App
+  participant S as Server
+  App->>S: Wait for an update
+  Note over S: Hold request open
+  S-->>App: New order status
+  App->>S: Wait for next update
+  Note over S: Hold request open
+~~~
+
+This reduces empty repeated requests, but the server must manage many requests that stay open while waiting.
+
+## 4. Option 3: Server-Sent Events (SSE) — server sends updates
+
+SSE lets the app open one long HTTP connection. The server can send updates over that connection whenever something changes.
+
+Think of subscribing to a news channel. You connect once and receive new headlines as they arrive.
+
+~~~mermaid
+sequenceDiagram
+  participant App as Browser / app
+  participant S as Server
+  App->>S: Open event stream
+  S-->>App: Connection stays open
+  S-->>App: Order confirmed
+  S-->>App: Driver assigned
+  S-->>App: Food picked up
+~~~
+
+SSE is mainly one-way:
+- Server sends updates to the client.
+- Client sends actions using normal HTTP requests.
+
+Good for:
+- Live order tracking.
+- Notifications.
+- Dashboard updates.
+- Progress of a long-running job.
+
+## 5. Option 4: WebSockets — both sides can send anytime
+
+Imagine a chat application.
+
+You send a message to your friend. Your friend can reply at any moment. The server can also send a new message to you without waiting for you to ask.
+
+WebSockets create a long-lived two-way connection.
+
+~~~mermaid
+sequenceDiagram
+  participant A as User A
+  participant S as Chat server
+  participant B as User B
+  A->>S: Connect
+  B->>S: Connect
+  A->>S: Hi!
+  S-->>B: New message: Hi!
+  B->>S: Hello!
+  S-->>A: New message: Hello!
+~~~
+
+Good for:
+- Chat applications.
+- Multiplayer games.
+- Collaborative editing.
+- Live dashboards where both sides exchange data.
+
+WebSocket starts with an HTTP handshake and then uses its own message format over the connection.
+
+## 6. Which one should we choose?
+
+| Situation | Good starting choice | Why |
+|---|---|---|
+| Check a report every few minutes | Polling | Simple and infrequent |
+| Wait for a job to finish | Long polling or SSE | Server can reply when ready |
+| Live order status | SSE | Mostly server-to-client updates |
+| Chat application | WebSocket | Both users send messages anytime |
+| Live game | WebSocket or UDP-based design | Frequent two-way updates and low delay |
+
+Do not use WebSockets just because the word "real-time" appears in a requirement. Choose the simplest option that meets the actual need.
+
+## 7. How do we handle a connection that breaks?
+
+Phones move between Wi-Fi and mobile networks. Apps go to the background. Batteries run out. Connections can disappear without a clean goodbye.
+
+A good real-time system needs:
+- Reconnection after network loss.
+- A delay between repeated reconnect attempts.
+- A way to know which messages the client has already received.
+- A way to fetch missed messages after reconnect.
+- A heartbeat to notice connections that are no longer alive.
+
+A **heartbeat** is a small periodic message that helps detect whether a connection is still active.
+
+## 8. What if a user is connected to another server?
+
+Imagine User A is connected to Chat Server 1 and User B is connected to Chat Server 2.
 
 ~~~mermaid
 flowchart LR
-  C1["Clients"] --> LB["Connection-aware load balancer"]
-  LB --> G1["Gateway A"]
-  LB --> G2["Gateway B"]
-  G1 --> R["Presence / connection registry"]
-  G2 --> R
-  P["Message producer"] --> B["Broker / pub-sub"]
-  B --> G1
-  B --> G2
+  A["User A"] --> S1["Chat server 1"]
+  B["User B"] --> S2["Chat server 2"]
+  S1 --> M["Message broker"]
+  M --> S2
 ~~~
 
-A gateway owns the live sockets connected to it. A message for a user connected to another gateway must be routed through a broker or distributed connection registry. Sticky sessions can help keep reconnects on the same node, but they do not solve cross-node message delivery or node failure.
+If User A sends a message, Server 1 must get it to Server 2 so it can reach User B.
 
-Capacity planning must consider concurrent connections, memory per connection, outbound queue size, heartbeat rate, file descriptors, TLS cost, and reconnect storms.
+A **message broker** is a system that helps different backend servers exchange messages. We will study brokers later.
 
-### 6. Backpressure and slow clients
+This is one reason a real chat system is more than just opening a WebSocket.
 
-Bound outgoing queues per connection. When a client is slow:
-- Pause reading upstream messages where possible.
-- Drop replaceable ephemeral updates such as cursor positions.
-- Persist durable messages for later delivery.
-- Disconnect clients whose queues remain over limit.
-- Resume from a sequence/event ID after reconnect.
+## 9. Slow clients and memory
 
-Never let one slow client create an unbounded memory queue.
+Imagine a client has a very slow Internet connection. The server keeps sending messages, but the client cannot receive them quickly.
 
-### 7. Reliability semantics
+If the server stores every pending message in memory without a limit, memory can keep growing.
 
-A live socket does not guarantee exactly-once delivery. Connections break and clients reconnect. Give durable messages stable IDs, persist them, acknowledge at the application layer, and deduplicate on receipt. Distinguish sent, delivered, and read states; they mean different things.
+A good system should:
+- Limit how many messages are waiting for each client.
+- Save important messages in a database or message system.
+- Drop old temporary updates when safe.
+- Disconnect a client that remains too slow.
+- Let it reconnect and fetch missed messages.
 
-### 8. Interview questions
+This is called **backpressure**: when the receiver is slow, the sender must slow down or stop adding more work.
 
-**Why is WebSocket not the same as TCP?** TCP is a byte-stream transport. WebSocket defines message framing and control frames over a persistent connection.
+## 10. Simple interview design: live order tracking
 
-**How do you scale chat across many gateway instances?** Keep local socket ownership at gateways, use a broker to route events between gateways, persist durable messages, and maintain expiring presence/connection metadata.
+Requirement: A customer should see order status updates without refreshing the page.
 
-**How do you recover after reconnect?** Client supplies its last acknowledged event/message ID; server replays retained durable messages and deduplicates.
+A simple design:
 
-### 9. Solved design exercise
+~~~mermaid
+flowchart TD
+  A["Restaurant / delivery service"] --> B["Order service"]
+  B --> C["Event publisher"]
+  C --> D["Live update service"]
+  D --> E["Customer app using SSE"]
+  E --> F["Show new order status"]
+~~~
 
-**Requirement:** Live order tracking, where customers only receive status updates.
+Step by step:
+1. Restaurant updates the order status.
+2. Order service saves the new status.
+3. It publishes an update.
+4. Live update service sends it to the customer's open connection.
+5. App updates the screen.
 
-**Solution:** Prefer SSE if the interaction is one-way. The client opens an authenticated stream for its order. The service emits status changes with monotonically ordered event IDs. On reconnect, Last-Event-ID resumes from a durable event log or the latest order state. Normal HTTP endpoints handle cancellation and other commands. Add per-user authorization, heartbeat, bounded queues, and fallback polling for unsupported networks.
+The database remains the reliable source of the order's current status. The live connection is just a way to deliver updates quickly.
+
+## 11. Interview questions with simple answers
+
+**Q1. What is polling?**  
+The client asks the server repeatedly whether anything has changed.
+
+**Q2. What is long polling?**  
+The client asks once, and the server waits before replying until there is an update or timeout.
+
+**Q3. What is SSE?**  
+A way for a server to send a stream of updates to a client over HTTP.
+
+**Q4. What is WebSocket?**  
+A persistent two-way connection where both client and server can send messages.
+
+**Q5. Why is WebSocket useful for chat?**  
+Both users can send messages at any time, and the server can push incoming messages immediately.
+
+**Q6. What happens when a mobile network changes?**  
+The connection may break. The app should reconnect and fetch messages or updates it missed.
+
+## 12. Exercises with answers
+
+### Exercise 1: Live cricket score
+
+**Question:** The app only needs to receive score updates. What would you consider?
+
+**Answer:** SSE is a good simple option because updates mainly travel from server to client. Polling may be enough if updates are infrequent and a delay is acceptable.
+
+### Exercise 2: Chat application
+
+**Question:** Which connection style is a good fit?
+
+**Answer:** WebSockets are a common fit because both sides can send messages at any time. The system still needs storage, delivery rules, reconnect handling and message IDs.
+
+### Exercise 3: 50,000 users poll every 10 seconds
+
+**Question:** How many requests per second does this create?
+
+**Answer:** 50,000 ÷ 10 = 5,000 requests per second, even if no data changes.
+
+### Exercise 4: User reconnects after being offline
+
+**Question:** How can the app receive missed messages?
+
+**Answer:** Give every durable message an ID. The app remembers the last message it received. After reconnecting, it asks the server for messages after that ID.
+
+## 13. What you should be able to explain
+
+- Why apps need live updates.
+- Polling versus long polling.
+- SSE versus WebSockets.
+- Why chat commonly uses WebSockets.
+- Why a connection can break.
+- How to reconnect and recover missed messages.
+- Why slow clients need limits.
+
+## 14. Chapter recap
+
+Polling means the client keeps asking. Long polling means the server waits before replying. SSE lets the server send updates over an HTTP stream. WebSockets let both sides send messages over a long-lived connection.
+
+The right choice depends on whether updates go one way or both ways, how quickly they are needed, and how much complexity the system can support.
