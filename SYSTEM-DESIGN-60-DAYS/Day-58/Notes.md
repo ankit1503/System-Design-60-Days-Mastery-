@@ -1,57 +1,45 @@
-# Day 58 — Architecture reviews, ADRs and technical trade-offs
+# Day 58 — Classic Design: Metrics, Monitoring and Logging System
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Design a production-style system from requirements, APIs, data model, architecture, scale estimates, correctness, reliability and operational trade-offs.
 
-### Day 58 — Architecture reviews, ADRs and technical trade-offs
+## Requirements
+Collect metrics/logs from services, ingest at high throughput, query dashboards, alert on thresholds/SLOs, retain data and support access controls. Separate operational telemetry from security/audit logs.
 
-**Why it matters.** Architecture reviews, ADRs and technical trade-offs is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
-
-**Real-world problem.** Choose between database and architecture options and record the reasoning.
-
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
-
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
-
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## Ingestion architecture
+Agents batch and compress events; gateway authenticates and validates; broker buffers bursts; consumers partition by tenant/time/metric; storage uses time-series or columnar formats; query API serves dashboards; alert evaluator runs rules.
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ A[Agents] --> G[Ingest gateway]
+ G --> Q[(Durable stream)]
+ Q --> P[Processors]
+ P --> TS[(Time-series store)]
+ P --> LS[(Log store)]
+ TS --> D[Dashboards]
+ LS --> D
+ D --> AL[Alert evaluator]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## Cardinality and labels
+Metrics labels should be bounded. Unique request IDs/user IDs as labels can explode series count. Put high-cardinality details in logs/traces. Use histograms for latency distributions; do not average percentiles across hosts.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## Retention and downsampling
+Keep high resolution for a short window, aggregate/downsample for longer periods. Define sampling and loss policy. Audit logs may require immutable retention and stricter access controls.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## Alerting
+Alert on symptoms and SLO burn; route actionable pages. Add deduplication, grouping, silencing and runbooks. Monitor ingestion lag, dropped samples, queue age, query latency and storage growth.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+## Interview follow-ups
+- How ingest millions/sec? Batch, partition, durable broker, horizontal consumers and backpressure.
+- Why label cardinality dangerous? Each unique label set creates a time series and storage/index cost.
+- Metrics vs logs vs traces? Aggregates, detailed events, cross-service causal path.
+- How retain 1 year? Downsampling/compression, tiered storage and retention policies.
+- How prevent telemetry outage? Buffer locally/queue, bound disk, prioritize signals and monitor drops.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
-
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## Exercise and answer
+Ingest 2M samples/s, 16 bytes/sample raw. **Answer:** raw payload rate is 32 MB/s, about 2.76 TB/day before labels, indexes, replication and compression. Batch/compress, estimate realistic storage overhead and design retention/downsampling.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Prometheus documentation](https://prometheus.io/docs/introduction/overview/)
+- [OpenTelemetry](https://opentelemetry.io/docs/)
+- [Google SRE monitoring](https://sre.google/sre-book/monitoring-distributed-systems/)
