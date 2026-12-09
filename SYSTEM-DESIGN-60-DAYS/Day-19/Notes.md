@@ -1,57 +1,72 @@
-# Day 19 — CDNs, edge caching and media delivery
+# Day 19 — Cache Eviction, Invalidation, Stampedes and Penetration
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain cache placement, read/write semantics, freshness, memory policy and failure handling; choose a strategy from workload evidence.
 
-### Day 19 — CDNs, edge caching and media delivery
+## 1. Eviction
 
-**Why it matters.** CDNs, edge caching and media delivery is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Caches have finite memory. When full, they evict entries according to a policy:
+- **LRU:** evict least recently used; good when recency predicts reuse.
+- **LFU:** evict least frequently used; useful when popularity is stable.
+- **FIFO:** evict oldest inserted; simple but ignores access pattern.
+- **TTL expiration:** entry expires after a configured duration; TTL is freshness policy, not necessarily an eviction ranking.
+- **Random:** low overhead and sometimes effective with large caches.
 
-**Real-world problem.** Deliver images and video to users across continents.
+No policy is universally best. Measure workload distribution and cache churn.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. Invalidation
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Invalidation is difficult because a cache contains derived copies of authoritative data. Common strategies:
+- invalidate key after database commit;
+- update cache after database commit;
+- version keys (e.g. product:42:v18);
+- short TTL as a safety net;
+- event-driven invalidation;
+- serve stale while refreshing for non-critical data.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Do not update cache before database commit unless you can roll back or reconcile the cache on transaction failure.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+## 3. Cache stampede / thundering herd
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+A popular key expires and thousands of requests simultaneously miss, all querying the database. Mitigations:
+- request coalescing/single-flight: one loader performs refresh; others wait;
+- TTL jitter: randomize expiry to avoid synchronized expiration;
+- stale-while-revalidate: serve stale value while one worker refreshes;
+- pre-warming;
+- per-key locks with bounded wait;
+- rate-limit origin fetches.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 4. Cache penetration
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+Requests for nonexistent keys repeatedly miss and hit the database. Mitigations:
+- negative caching with short TTL;
+- Bloom filter to test likely existence before DB lookup;
+- input validation and abuse limits;
+- normalize keys to avoid many equivalent misses.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Negative cache must be invalidated when the object is created.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 5. Hot keys
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+One key receives disproportionate traffic. A cache may still be overwhelmed by network/CPU or a single shard. Replicate hot entries, local-cache them, split counters, or use request coalescing. Understand consistency trade-offs when duplicating values.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 6. Failure policy
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+If Redis is down, sending every request to SQL can cause a cascading outage. Define a fallback: local bounded cache, stale response, concurrency cap, queue or temporary rejection. Test the fallback under load; “fallback to database” is not automatically safe.
+
+## 7. Interview questions
+
+- What is cache stampede? Concurrent misses for a key create a burst of origin reads.
+- What is cache penetration? Repeated misses for nonexistent keys.
+- How mitigate hot keys? Replicate/cache locally, split counters, coalesce requests or isolate traffic.
+- LRU vs LFU? Recency vs frequency; choose based on access pattern.
+- Why add TTL jitter? Avoid synchronized expiration and load spikes.
+- Is TTL a consistency guarantee? No; it bounds cache lifetime under assumptions, but invalidation and refresh can still race.
+
+## 8. Exercise and solution
+
+A product key expires at noon and receives 20,000 requests/s. **Solution:** single-flight refresh per key, TTL jitter, stale-while-revalidate where safe, and an origin concurrency limit. Do not let every miss query SQL.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)
+- [Cloudflare cache concepts](https://www.cloudflare.com/learning/cdn/what-is-caching/)
+- [Bloom filter overview](https://en.wikipedia.org/wiki/Bloom_filter)
