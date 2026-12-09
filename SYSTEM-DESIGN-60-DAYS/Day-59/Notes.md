@@ -1,57 +1,80 @@
-# Day 59 — Low-level design: object modeling and SOLID
+# Day 59 — System Design Interview Framework: A Repeatable 45-Minute Method
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Apply the topic under interview conditions, show assumptions and units, and defend trade-offs with evidence.
 
-### Day 59 — Low-level design: object modeling and SOLID
+## 1. Clarify requirements (5 minutes)
 
-**Why it matters.** Low-level design: object modeling and SOLID is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Ask who uses the system, top user journeys, what is in/out of scope, expected scale, latency/availability targets, consistency requirements, retention, privacy and geographic scope. Separate functional requirements (“what it does”) from non-functional requirements (“how well it does it”).
 
-**Real-world problem.** Design a parking lot with vehicles, floors, spots, tickets and payments.
+Prioritize 3–5 core requirements. Do not design every feature mentioned in the prompt.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. Estimate scale (5 minutes)
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Estimate DAU, requests/user, average and peak QPS, read/write ratio, payload size, storage growth, bandwidth and concurrency. State assumptions and units. Use ranges where uncertain.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. Define APIs and data model (5 minutes)
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+Sketch 3–6 key endpoints/events. Define primary entities, keys, indexes, relationships, invariants and source of truth. Identify which operations need transactions and which can be asynchronous.
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 4. Draw high-level design (10 minutes)
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+Start with client, gateway/load balancer, stateless service, database and external dependencies. Add cache, queue, object storage, search or CDN only when requirements justify them. Label sync/async edges and data ownership.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 5. Deep dive into bottlenecks (10 minutes)
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Pick the hardest one or two: hot keys, fanout, write throughput, p99 latency, ordering, consistency, global scale or media delivery. Estimate capacity and show how the design evolves.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 6. Failures, security and operations (5 minutes)
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+Walk through node failure, network partition, duplicate requests, slow dependency, overload, region loss and data corruption. Discuss timeouts, retries, idempotency, backpressure, authentication, authorization, encryption, logs, metrics, traces, SLOs and DR.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 7. Trade-offs and wrap-up (5 minutes)
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+State why you chose the design, what you deliberately deferred, the main trade-off and what metric would trigger redesign. End with a clear summary.
+
+## Diagram checklist
+
+- Client and trust boundaries.
+- Gateway/load balancer and routing.
+- Service ownership and data stores.
+- Sync request and async event paths.
+- Cache/source of truth.
+- Replication/partitioning.
+- Failure domains and failover.
+- Metrics/logs/traces and security controls.
+
+## Common interview mistakes
+
+- Starting with technology names before requirements.
+- Ignoring scale estimates and units.
+- Drawing boxes without explaining data flow.
+- Treating a queue as unlimited capacity.
+- Claiming exactly-once delivery without idempotency.
+- Ignoring stale reads and duplicate requests.
+- Adding microservices prematurely.
+- Forgetting operational complexity, security and cost.
+
+## Evaluation rubric (0–4 each)
+
+1. Requirement clarity and scope.
+2. Quantitative reasoning.
+3. API/data modeling.
+4. Architecture correctness.
+5. Scalability and bottleneck reasoning.
+6. Consistency and failure handling.
+7. Security and operations.
+8. Communication and trade-off quality.
+
+A strong answer scores at least 3 in every category. A perfect diagram cannot compensate for unclear requirements or incorrect invariants.
+
+## Practice prompt and answer outline
+
+**Prompt:** Design a global ticket booking platform.
+
+**Answer outline:** clarify event/seat inventory and hold semantics; estimate flash-sale traffic; define browse/hold/confirm/cancel APIs; model seats with unique constraints and reservation expiry; use cache/search for discovery but authoritative DB for seat allocation; admission control and queue for burst; payment saga with idempotency; notifications async; observability and DR; discuss active region/write authority and failover.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
+- [Hello Interview](https://www.hellointerview.com/)
+- [ByteByteGo](https://bytebytego.com/)
 - [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- Alex Xu, *System Design Interview*, Vol. 1 and 2.
