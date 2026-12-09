@@ -1,110 +1,81 @@
-# Day 60 — Low-level design: concurrency and thread safety
+# Day 60 — Final Mock Interviews, Revision and Design Defense
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Apply the topic under interview conditions, show assumptions and units, and defend trade-offs with evidence.
 
-### Day 60 — Low-level design: concurrency and thread safety
+## Goal
 
-**Why it matters.** Low-level design: concurrency and thread safety is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Prove you can apply the concepts without following a prepared chapter. Complete two timed mock interviews and one architecture review.
 
-**Real-world problem.** Make a seat allocator safe when multiple threads reserve the same seat.
+## Mock 1: Product system (45 minutes)
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+Design a news feed or chat application:
+- 0–5 min: clarify requirements and assumptions.
+- 5–10 min: estimate QPS, storage, bandwidth and concurrency.
+- 10–15 min: APIs, data model and invariants.
+- 15–25 min: high-level architecture.
+- 25–35 min: bottleneck, consistency and failure deep dive.
+- 35–42 min: security, observability, deployment and DR.
+- 42–45 min: summarize trade-offs and evolution.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+## Mock 2: Distributed systems (45 minutes)
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Design a distributed key-value store or payment processing system. Interviewer follow-ups should include:
+- network partition and split brain;
+- leader failure and quorum;
+- duplicate request and timeout after commit;
+- hot key and rebalancing;
+- replication lag and stale read;
+- region outage and data recovery;
+- p99 latency and overload.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+## Mock 3: Architecture review
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Review an intentionally flawed design:
+- one database primary with no backups;
+- app-local sessions behind round-robin load balancer;
+- unlimited retries;
+- unbounded queue;
+- payment side effect before durable idempotency record;
+- no authorization on object IDs;
+- cache of private data shared across users;
+- no metrics/traces.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+Identify each failure, rank by severity, propose a minimal safe fix and explain residual risk.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## Final revision checklist
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+- [ ] I can explain scale-up vs scale-out and statelessness.
+- [ ] I can calculate QPS, storage, bandwidth and concurrency.
+- [ ] I can compare TCP/UDP, HTTP versions, REST/GraphQL/gRPC and realtime protocols.
+- [ ] I can choose load-balancing and rate-limiting strategies.
+- [ ] I can model SQL/NoSQL data, indexes, transactions, replication and sharding.
+- [ ] I can choose cache patterns and handle invalidation/stampede.
+- [ ] I can explain messaging guarantees, idempotency, DLQ and backpressure.
+- [ ] I can reason about consensus, clocks, quorum, CAP/PACELC and distributed transactions.
+- [ ] I can defend monolith/microservices and resilience patterns.
+- [ ] I can define SLI/SLO/SLA, observability, deployment and DR.
+- [ ] I can threat-model authentication, authorization, encryption and abuse.
+- [ ] I can design the classic systems in Days 45–58.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## How to improve after a mock
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+Write down:
+1. Questions you failed to clarify.
+2. Estimates with incorrect units.
+3. Missing invariants or source-of-truth decisions.
+4. Failure cases you forgot.
+5. Trade-offs you could not defend.
+6. Topics that took too long.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+Re-read only the weak chapters, then repeat the same prompt from a blank page. Improvement is demonstrated by clearer reasoning, not memorized diagrams.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## Final spoken answer template
 
----
-
-## Additional section: design patterns, dependency boundaries and testing
-
-### Day 61 — Low-level design: patterns and testing
-
-**Why it matters.** Low-level design: patterns and testing is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
-
-**Real-world problem.** Support card, UPI and wallet payment providers behind a maintainable interface.
-
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
-
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
-
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
-
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
-
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
-
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
-
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
-
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
-
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
-
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
-
-## Final capstone and interview readiness
-Use the six practical projects in [PRACTICAL-PROJECTS.md](PRACTICAL-PROJECTS.md), then select one capstone and prepare a 45-minute interview presentation. Include requirements, estimation, APIs, schema, architecture, consistency, failure paths, security, SLOs, deployment, disaster recovery, cost and evolution. Use the [follow-up question bank](FOLLOW-UP-QUESTION-BANK.md) to stress-test every design.
+“The core requirements are ____. The expected workload is ____. The critical invariant is ____. I choose ____ because ____. The main bottleneck is likely ____, which I would validate with ____. During failure ____, the system ____. The trade-off is ____. I would evolve the design when metric ____ crosses ____.”
 
 ## Further reading
 - [Google SRE Books](https://sre.google/books/)
 - [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
 - [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Hello Interview](https://www.hellointerview.com/)
+- Alex Xu, *System Design Interview*, Vol. 1 and 2.
