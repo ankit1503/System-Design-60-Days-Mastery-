@@ -1,59 +1,73 @@
-# Day 13 — Caching fundamentals and cache-aside
+# Day 13 — Indexing: B-trees, LSM Trees and Query Optimization
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Understand the storage model, reason from access patterns, calculate the relevant trade-offs and explain the design in an interview.
 
-### Day 13 — Caching fundamentals and cache-aside
+## 1. Why indexes exist
 
-**Why it matters.** Caching fundamentals and cache-aside is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Without an index, a database may scan many rows to find a small result. An index is an auxiliary data structure that maps search keys to row locations or data. It speeds reads but costs storage and adds work to inserts, updates and deletes.
 
-**Real-world problem.** Product detail reads overwhelm the primary database with repeated identical requests.
+## 2. B-tree family
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+B-tree indexes keep keys ordered and balanced, allowing search, insertion, deletion and range scans in logarithmic time. Database pages are sized to reduce disk I/O; high fan-out keeps tree height small. B-trees are useful for equality and range queries, ordering and composite indexes.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Composite index `(customer_id, created_at)` often supports:
+`WHERE customer_id = ? ORDER BY created_at DESC`
+but may not efficiently support a query filtering only by `created_at`. Column order matters.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. LSM trees
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+Log-Structured Merge trees buffer writes in memory, flush sorted files to disk and compact them over time. They can provide high write throughput but introduce read amplification, write amplification and compaction cost. Bloom filters can reduce unnecessary disk lookups.
+
+B-tree vs LSM is a workload trade-off, not a simple winner:
+- B-tree: in-place page updates, strong general-purpose range behavior.
+- LSM: sequential writes and compaction; common in write-heavy key-value/wide-column stores.
+
+## 4. Index types and costs
+
+- Primary/clustered index: organizes or identifies the main row storage depending on engine.
+- Secondary index: separate lookup structure.
+- Composite index: multiple columns in defined order.
+- Covering index: contains enough columns to satisfy query without fetching base row.
+- Unique index: enforces uniqueness.
+- Partial/filtered index: indexes only rows meeting a predicate where supported.
+
+Every index increases storage and write maintenance. Too many indexes can slow writes and complicate migrations.
+
+## 5. Query optimization workflow
+
+1. Capture the real slow query and parameters.
+2. Inspect execution plan (`EXPLAIN` / `EXPLAIN ANALYZE`).
+3. Check rows estimated vs actual, scans, joins, sorts and I/O.
+4. Verify statistics are current.
+5. Add/change an index only if the plan and workload justify it.
+6. Measure read latency and write overhead after the change.
+
+## 6. Worked example
+
+Query:
+```sql
+SELECT order_id, created_at, status
+FROM orders
+WHERE customer_id = 42
+ORDER BY created_at DESC
+LIMIT 20;
 ```
+An index on `(customer_id, created_at DESC)` can locate the customer's newest orders and stop after 20 rows. An index on `status` alone is unlikely to help this access pattern.
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 7. Interview questions
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+- Why does an index speed reads but slow writes? It avoids scans but must be updated on mutations.
+- B-tree vs LSM? B-tree supports ordered/range reads with page updates; LSM batches writes and compacts sorted runs.
+- What is a covering index? An index containing all columns needed by a query.
+- Why can a query ignore an index? Low selectivity, type/collation mismatch, stale statistics, expression mismatch or planner cost.
+- What is write amplification? More physical bytes written than logical application bytes due to index maintenance/compaction.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 8. Exercise and solution
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
-
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
-
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+A query filters by tenant_id, then sorts by created_at and returns 50 rows. Candidate index: `(tenant_id, created_at DESC)`. **Solution:** likely a good candidate because it matches equality filter then ordering; verify with execution plan and write-load benchmark. If query also filters status, test whether `(tenant_id,status,created_at)` is better for actual selectivity and other queries.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
-
-Use official product documentation to verify implementation details; use books and papers for the underlying concepts.
+- [PostgreSQL indexes](https://www.postgresql.org/docs/current/indexes.html)
+- [PostgreSQL EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)
+- [RocksDB overview](https://github.com/facebook/rocksdb/wiki)
+- *Designing Data-Intensive Applications*, storage and retrieval chapter.
