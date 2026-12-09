@@ -1,57 +1,37 @@
-# Day 42 — Social graph: follow, friend and recommendation edges
+# Day 42 — Unique ID Generation: UUID, Snowflake and Sequences
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Understand the specialized technique, its accuracy/consistency/cost trade-offs and where it belongs in a production design.
 
-### Day 42 — Social graph: follow, friend and recommendation edges
+## Requirements first
+An ID scheme may need uniqueness, global generation without a central DB, approximate time ordering, compactness, index locality, privacy and ability to generate while disconnected. These goals conflict.
 
-**Why it matters.** Social graph: follow, friend and recommendation edges is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+## Database sequences
+A centralized sequence is simple and unique within its authority, but can become a coordination dependency and may create gaps. Gaps are usually acceptable; IDs should not be treated as counts.
 
-**Real-world problem.** Support follow/unfollow, mutual friends and friend recommendations.
+## UUID
+UUIDs are 128-bit identifiers. Random UUIDs provide decentralized generation with extremely low collision probability but are not naturally time ordered in the same way as time-based IDs. Time-ordered UUID variants improve index locality but may reveal temporal information.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## Snowflake-style IDs
+A Snowflake-style ID typically combines timestamp, worker/machine identifier and per-time-unit sequence. It is compact and roughly time-sortable. Requirements:
+- unique worker ID allocation;
+- clock rollback handling;
+- sequence overflow behavior;
+- timestamp epoch/bit allocation;
+- cross-region uniqueness;
+- privacy implications.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+If the clock moves backward, a generator may wait, use logical time or fail safely. Never silently emit duplicate IDs.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## Interview questions
+1. Why not use auto-increment globally? Central coordination and cross-region scaling constraints.
+2. UUID vs Snowflake? Random decentralized uniqueness vs compact time-sortable distributed ID with clock/worker coordination.
+3. Does a Snowflake ID prove exact event order? No; clock skew and same-time sequences complicate ordering.
+4. Can IDs leak information? Time-ordered IDs may reveal creation time or volume.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
-
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
-
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
-
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
-
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
-
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
-
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## Exercise and answer
+Generate IDs across 20 nodes in two regions. **Answer:** allocate unique worker IDs or use UUIDs; if using Snowflake, coordinate worker-ID assignment and design clock rollback/region bits. Document collision and ordering guarantees.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [RFC 9562 — UUID](https://www.rfc-editor.org/rfc/rfc9562)
+- [Twitter Snowflake background](https://blog.x.com/engineering/en_us/a/2010/announcing-snowflake)
+- [Sonyflake implementation](https://github.com/sony/sonyflake)
