@@ -1,57 +1,63 @@
-# Day 17 — Stream processing and real-time analytics
+# Day 17 — Specialized Storage: Elasticsearch, Time-Series and Object Storage
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Understand the storage model, reason from access patterns, calculate the relevant trade-offs and explain the design in an interview.
 
-### Day 17 — Stream processing and real-time analytics
+## 1. One database is rarely ideal for every workload
 
-**Why it matters.** Stream processing and real-time analytics is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Different workloads have different access patterns. Relational databases are strong for transactional records; search engines build inverted indexes; time-series systems optimize timestamped measurements; object stores handle large blobs. Polyglot persistence can help, but every additional store adds operational and consistency cost.
 
-**Real-world problem.** Count events per campaign in rolling five-minute windows.
+## 2. Search engines and inverted indexes
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+A search engine analyzes text into tokens and builds an inverted index mapping terms to documents. Queries can retrieve matching documents and rank them using relevance signals. Analysis includes tokenization, normalization, stemming/synonyms and language-specific processing.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Elasticsearch is a distributed search/analytics engine built around indexes, shards and replicas. Search indexes are often derived from an authoritative database via events or change-data capture. Search may be eventually consistent with the source of truth.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Avoid using a search index as the only authority for critical transactional invariants unless the system is explicitly designed for that guarantee.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+## 3. Time-series databases
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Time-series data has timestamps and measurements, often with tags/labels. Design concerns include ingest rate, cardinality, retention, downsampling, compression and time-window queries.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+A metric with unbounded labels (for example, unique user ID as a label) can create huge series cardinality. Keep labels bounded; store high-cardinality details in logs or traces.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 4. Blob and object storage
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Object storage stores large objects under keys with metadata. It is suitable for images, videos, backups and documents. It is not a relational database: update semantics, listing, consistency and transactions differ.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+Typical upload design:
+1. API authenticates and authorizes upload.
+2. API issues a short-lived signed upload URL or multipart session.
+3. Client uploads directly to object storage.
+4. Object-created event triggers validation/transcoding.
+5. Metadata database records state and object key.
+6. Download uses authorization plus signed URL/CDN.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+Use checksums, multipart upload, lifecycle policies, encryption and malware/content scanning as appropriate.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 5. Choosing storage
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+| Workload | Candidate | Key concern |
+|---|---|---|
+| Orders/payments | Relational DB | Transactions and invariants |
+| Product search | Search engine | Index lag and relevance |
+| Metrics | Time-series DB | Cardinality and retention |
+| Videos/images | Object storage | Multipart upload, lifecycle, access |
+| Sessions/cache | Key-value store | TTL and eviction |
+
+## 6. Interview questions
+
+- Why not query Elasticsearch for payment balance? Search indexes are derived and generally not the authority for transactional balance invariants.
+- What is an inverted index? Term-to-document mapping for efficient text search.
+- What is high cardinality in metrics? Too many unique label combinations/series, causing memory and query cost.
+- Why store blobs outside SQL? Object storage is optimized for large immutable objects and scale; SQL stores metadata and relationships.
+- How handle search index lag? Show indexing status, tolerate eventual freshness, or route critical reads to source of truth.
+
+## 7. Exercise with solution
+
+Design photo upload with search by caption. **Answer:** object storage for image bytes, relational metadata DB for ownership/caption/status, event pipeline to create thumbnails and update search index. The database is authoritative for permissions; search results must be rechecked against authorization before serving.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Elasticsearch documentation](https://www.elastic.co/guide/index.html)
+- [Prometheus data model](https://prometheus.io/docs/concepts/data_model/)
+- [Amazon S3 user guide](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html)
+- [Google Cloud Storage documentation](https://cloud.google.com/storage/docs)
