@@ -1,57 +1,63 @@
-# Day 22 — Rate limiting, quotas and admission control
+# Day 22 — Delivery Guarantees, Idempotency and Deduplication
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the distributed-systems guarantee, identify assumptions and failure cases, and defend the design in an interview.
 
-### Day 22 — Rate limiting, quotas and admission control
+## 1. Delivery vs processing semantics
 
-**Why it matters.** Rate limiting, quotas and admission control is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A broker can deliver a message more than once, fail before acknowledgement, or lose a response after a consumer completed work. Distinguish:
+- delivery attempt;
+- consumer processing;
+- durable business side effect;
+- acknowledgement/offset commit.
 
-**Real-world problem.** Protect an API from one tenant consuming all shared capacity.
+## 2. At-most-once
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+A message is delivered zero or one times. If the consumer acknowledges before processing and then crashes, the work may be lost. Useful only when loss is acceptable or data can be reconstructed.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+## 3. At-least-once
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+The broker redelivers until acknowledged or policy expires. Work should not be lost easily, but duplicates are possible. This is a common practical choice.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+## 4. Exactly-once: be precise
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+“Exactly once” can refer to broker processing/offset transactions within a defined boundary. It does not automatically guarantee exactly-once effects across arbitrary external systems such as payment providers, email or another database.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+For business operations, aim for **effectively-once effects** using durable idempotency:
+- stable event ID or idempotency key;
+- unique constraint/deduplication record;
+- atomic transaction that records processed ID and applies state change;
+- safe retry behavior;
+- reconciliation for ambiguous external outcomes.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 5. Idempotent consumer
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Pseudo-flow:
+1. Begin DB transaction.
+2. Insert event ID into processed_events with unique constraint.
+3. If already exists, commit/no-op and acknowledge.
+4. Apply business state update.
+5. Commit.
+6. Acknowledge broker message.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+The dedupe marker and business update must commit atomically in the same database transaction.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+## 6. External provider example
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+A payment provider may charge a card and then the network response is lost. The application must retry using the same provider-supported idempotency key or query status. A new key may create a second charge.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## 7. Interview questions
+
+1. At-most vs at-least once? Possible loss vs possible duplicates.
+2. Does Kafka exactly-once mean exactly-once payment? No; external side effects need idempotency/reconciliation.
+3. Where store dedupe IDs? Durable store with uniqueness and retention covering replay horizon.
+4. Why not dedupe only in memory? Process restart loses memory and duplicates return.
+5. What if the same event ID has different payload? Treat as producer/data-integrity error; alert and quarantine.
+
+## 8. Exercise and answer
+
+A consumer sends invoice email, then crashes before acknowledgement. **Answer:** redelivery may send a duplicate email. Use provider idempotency if available, persist notification intent and delivery state, or accept at-least-once email with a dedupe key and reconciliation. Do not claim exactly-once email without provider guarantees.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Kafka delivery semantics](https://kafka.apache.org/documentation/#semantics)
+- [SQS message visibility and delivery](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)
+- [AWS Builders' Library: Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
