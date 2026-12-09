@@ -1,57 +1,65 @@
-# Day 45 — Payment system and ledger
+# Day 45 — Classic Design: URL Shortener and Pastebin
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Translate product requirements into APIs, data models, architecture, capacity estimates, failure handling and trade-offs.
 
-### Day 45 — Payment system and ledger
+## 1. Requirements
 
-**Why it matters.** Payment system and ledger is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Functional: create short link, redirect, optional custom alias, expiry, analytics and abuse reporting. Non-functional: low redirect latency, high availability, durable mapping, unique keys, abuse protection and predictable retention.
 
-**Real-world problem.** Transfer money between accounts with auditable, balanced entries.
+Clarify whether links are public/private, whether edits are allowed, whether analytics must be real-time and what redirect availability target matters.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. APIs
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+- `POST /v1/links` with long URL, optional alias and expiry.
+- `GET /{code}` redirects to destination.
+- `GET /v1/links/{id}/analytics` returns aggregated metrics.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Validate URL scheme and destination, prevent unsafe redirects, authenticate creation and rate-limit abuse.
+
+## 3. Data model
+
+`Link(code PRIMARY KEY, owner_id, long_url, created_at, expires_at, status)`
+Index owner_id + created_at for user listing. Analytics events can be asynchronous and stored separately.
+
+## 4. Key generation
+
+Random Base62 code avoids exposing sequential volume and can be generated independently, but collisions must be handled with a unique constraint and retry. Counter + Base62 is simple but needs distributed allocation and may reveal creation order. Estimate key space: alphabet size 62 and length 7 gives 62^7 possible codes (about 3.5 trillion).
+
+## 5. Architecture
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ C[Client] --> API[Create API]
+ API --> DB[(Link DB)]
+ C2[Browser] --> REDIR[Redirect service]
+ REDIR --> CACHE[(Cache)]
+ CACHE -->|miss| DB
+ REDIR -->|async click| Q[(Event queue)]
+ Q --> A[Analytics worker]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Redirect path is read-heavy: cache hot mappings, keep DB as source of truth, use 301 vs 302 intentionally (301 may be cached by clients). Analytics must not slow redirects.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 6. Pastebin variation
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+Pastebin stores text/blob content, not only a URL mapping. Store metadata in DB and content in object storage for large pastes. Add size limits, syntax rendering safety, expiry, access controls, malware/content scanning where appropriate and abuse reporting.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+## 7. Capacity example
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+If 10M redirects/day, average QPS = 10,000,000 / 86,400 ≈ 116 RPS. Peak may be 10× average, around 1,160 RPS. Use measured peak distribution rather than assuming uniform traffic.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+## 8. Interview follow-ups
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+- How avoid collisions? Random key + unique constraint/retry or coordinated sequence allocation.
+- What if a link is viral? Cache hot mapping and protect DB with request coalescing.
+- 301 vs 302? Permanent vs temporary semantics and caching implications.
+- How handle expiry? Check expiry on redirect; async cleanup is storage optimization, not correctness.
+- How prevent phishing? Validate schemes, abuse detection, reporting and safe preview policy.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## Exercise and solution
+
+Design for 1B links and 10B redirects/month. **Answer outline:** estimate key space, read/write ratio, shard by code hash, cache hot links, async analytics, expiry index/TTL cleanup, idempotent creation if needed, rate limit and monitor redirect p99/cache hit ratio.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
 - [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [RFC 9110 — HTTP redirection semantics](https://www.rfc-editor.org/rfc/rfc9110)
