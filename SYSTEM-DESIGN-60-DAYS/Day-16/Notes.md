@@ -1,57 +1,60 @@
-# Day 16 — Event-driven architecture and event sourcing
+# Day 16 — Sharding, Partitioning, Consistent Hashing and Hot Keys
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Understand the storage model, reason from access patterns, calculate the relevant trade-offs and explain the design in an interview.
 
-### Day 16 — Event-driven architecture and event sourcing
+## 1. Partitioning vs sharding
 
-**Why it matters.** Event-driven architecture and event sourcing is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Partitioning splits a dataset into smaller pieces. Horizontal partitioning divides rows; vertical partitioning divides columns or tables. Sharding commonly means horizontal partitions distributed across multiple database nodes.
 
-**Real-world problem.** An auditable ledger needs a history of every money movement.
+Benefits include more storage capacity and parallel throughput. Costs include routing, rebalancing, cross-shard queries, global uniqueness, distributed transactions and operational complexity.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. Partition-key selection
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+A good key:
+- distributes data and request load;
+- matches common query patterns;
+- avoids too many cross-partition operations;
+- remains stable;
+- does not expose sensitive information.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Bad example: shard all orders by a single constant tenant ID when one tenant dominates traffic. Good key choice depends on the actual access pattern and workload distribution.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+## 3. Strategies
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+- Range partitioning: nearby key ranges live together; good for range scans but can create hot newest partitions.
+- Hash partitioning: hash key to partition; spreads uniform keys but makes range queries harder.
+- Directory-based: lookup service maps keys to shards; flexible but introduces a routing dependency.
+- Consistent hashing: keys and nodes map to a ring; adding/removing nodes moves only a subset of keys. Virtual nodes improve distribution.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 4. Hot keys and hot partitions
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+A celebrity user, popular product or global counter can receive disproportionate traffic. Adding more shards does not help if all traffic maps to one shard.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Mitigations:
+- cache hot reads;
+- split/replicate hot keys;
+- add random suffix buckets for write-heavy counters and aggregate later;
+- use dedicated partitions for large tenants;
+- rate-limit abusive clients;
+- redesign access patterns.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 5. Rebalancing
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+Moving partitions requires data copy, dual writes or change capture, cutover and cleanup. Ensure writes are not lost during migration. Monitor per-shard bytes, QPS, CPU, latency and skew.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 6. Interview questions
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+- What makes a good shard key? High cardinality, even distribution and query locality.
+- Range vs hash? Range supports ordered scans but can hotspot; hash spreads uniform traffic but harms range locality.
+- Why virtual nodes? Better balance and smoother rebalancing.
+- How solve hot key? Cache, split key, replicate reads, shard counters or isolate tenant.
+- What is cross-shard transaction cost? Coordination, latency and failure complexity.
+
+## 7. Exercise with answer
+
+An event table is sharded by event date. Current-day writes overload one shard. **Answer:** time-only range partitioning concentrates all current writes. Consider hash subpartitioning within time buckets, distribute producers, and maintain a query strategy for time ranges. Monitor skew and retention lifecycle.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Dynamo paper](https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html)
+- [Cassandra data modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/intro.html)
+- *Designing Data-Intensive Applications*, partitioning chapter.
