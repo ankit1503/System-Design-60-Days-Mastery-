@@ -484,6 +484,14 @@ This is the canonical day-by-day order for the repository. Every day is a separa
 [Open Day 59 chapter](Day-59/Notes.md)
 
 
+### Day 60 — Final mock interviews, revision and design defense
+
+**Topics:** timed 45-minute and 60-minute interviews; requirement clarification under ambiguity; estimation drills; whiteboard communication; adapting to interviewer prompts; defending consistency and availability decisions; failure injection; trade-off comparison; self-review rubric; revision of weak areas.
+
+**Practical outcome:** complete two timed mock interviews (one product design and one distributed systems design), record the session, score it against the rubric, and produce a one-page architecture decision record.
+
+[Open Day 60 chapter](Day-60/Notes.md)
+
 ## Coverage checklist
 - **Fundamentals:** scalability, statelessness, latency, throughput, availability, reliability, CAP, PACELC, consistency models and estimation — Days 01–04, 27.
 - **Networking:** TCP/UDP, DNS, HTTP/HTTPS/TLS, REST, GraphQL, gRPC, WebSockets, long polling, SSE, CDN and proxies — Days 05–09.
@@ -497,7 +505,7 @@ This is the canonical day-by-day order for the repository. Every day is a separa
 - **Security:** authentication/authorization, OAuth2, JWT, sessions, encryption, TLS, DDoS and validation — Days 37–38.
 - **Specialized topics:** Bloom filter, HyperLogLog, Count-Min Sketch, geospatial indexing, UUID/Snowflake, fanout, pagination, compression and chunking — Days 39–42.
 - **Classic design problems:** URL shortener, Pastebin, rate limiter, news feed, chat, video, file storage, ride sharing, notifications, autocomplete, crawler, distributed cache/KV, payment, e-commerce/ticket booking and metrics/logging — Days 43–56.
-- **Interview framework:** full end-to-end interview and capstone — Day 57.
+- **Interview framework:** full end-to-end interview, mock interviews and capstone — Days 57–60.
 
 ## Recommended core reading
 - Martin Kleppmann, *Designing Data-Intensive Applications* — data models, storage, replication, partitioning, transactions, distributed systems and stream processing.
