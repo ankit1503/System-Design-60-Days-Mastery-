@@ -1,57 +1,45 @@
-# Day 56 — System design for AI agents and tool execution
+# Day 56 — Classic Design: Payment System and Ledger
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Design a production-style system from requirements, APIs, data model, architecture, scale estimates, correctness, reliability and operational trade-offs.
 
-### Day 56 — System design for AI agents and tool execution
+## Requirements and invariants
+Create payment, authorize/capture, refund, handle provider callbacks, reconcile status and maintain auditable financial records. Invariants: never double-charge for one logical request; ledger entries balance; state transitions are valid; every external operation is traceable.
 
-**Why it matters.** System design for AI agents and tool execution is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+## Payment state machine
+Possible states: CREATED → AUTHORIZATION_PENDING → AUTHORIZED → CAPTURE_PENDING → CAPTURED; failure/cancel/refund states are explicit. Model provider uncertainty as PENDING/UNKNOWN, not automatically FAILED.
 
-**Real-world problem.** An assistant uses tools to complete a workflow safely despite timeouts and retries.
+## Idempotency
+Client sends stable idempotency key. Server stores key, request hash and operation result under unique constraint. Same key/same payload returns same operation; same key/different payload is rejected. Provider calls should use provider idempotency keys where supported.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## Ledger
+Use double-entry accounting: every transaction posts equal debit and credit entries. Do not update a single mutable balance as the only audit record. Balance can be a derived projection; ledger entries are authoritative. Reconciliation compares internal records with provider/bank settlement reports.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
-
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
-
+## Architecture
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ C[Client] --> API[Payment API]
+ API --> DB[(Payment DB + ledger + outbox)]
+ DB --> W[Provider worker]
+ W --> P[Payment provider]
+ P --> CB[Webhook handler]
+ CB --> DB
+ DB --> R[Reconciliation]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## Failure handling
+If provider times out after processing, query status or retry with same idempotency key. Webhooks may duplicate or arrive out of order; verify signatures, dedupe event IDs and validate state transitions. Reconciliation catches missing/mismatched events.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## Interview follow-ups
+- Why ledger not balance-only? Auditability, correction and financial invariants.
+- What if payment provider response lost? Ambiguous state; query/retry idempotently and reconcile.
+- How prevent duplicate webhook? Unique provider event ID and idempotent state transition.
+- What is double-entry? Every posting has balanced debit/credit.
+- Can Saga refund always undo charge? Refund is a new operation and can fail; track compensation and reconciliation.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
-
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
-
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
-
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## Exercise and answer
+Client retries after timeout; provider charged once but response was lost. **Answer:** same idempotency key maps to original payment; retrieve provider status; do not create a new payment; update local state through verified response/webhook and reconcile.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Stripe idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+- [Stripe webhooks](https://docs.stripe.com/webhooks)
+- [Modern Treasury ledger guide](https://www.moderntreasury.com/journal)
