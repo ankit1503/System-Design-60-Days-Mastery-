@@ -1,247 +1,316 @@
-# Day 02 — Scalability: Vertical Scaling, Horizontal Scaling and Stateless Services
+# Day 02 — How to Handle More Users: Scaling a Website
 
-**Learning outcome:** Explain what scalability means, distinguish vertical and horizontal scaling, identify bottlenecks, design stateless application instances, and understand where state belongs.
+> **Today's goal:** Understand why one server becomes too busy, how to add more power, how to use multiple servers, and why saving user information in the right place matters.
 
-## 1. What does scalability mean?
+## 1. Imagine a small shop
 
-A system is scalable when it can handle a larger workload by adding resources or changing its design while continuing to meet its performance, reliability and cost goals.
+You open a small online shop. At first, only 20 people visit each day. One computer runs the website and handles every request.
 
-Imagine a small online store. At first, one server handles login, product browsing, cart and checkout. This is simple and may be the right design for the first version. When traffic grows, the same server may run out of CPU, memory, database connections or network capacity. The goal is not to add servers blindly. First identify which resource is limiting the workload.
+After an advertisement, 5,000 people visit. The website becomes slow. Some users cannot open the product page.
 
-Scalability is not the same as speed. A system can be fast at 100 users but fail at 100,000. A scalable design preserves acceptable latency and correctness as demand grows.
+What happened?
 
-### Three dimensions of scalability
+The shop became more popular, but the computer still has the same limits. It has a limited amount of:
+- CPU: the part that performs calculations.
+- Memory (RAM): temporary working space.
+- Disk: space for saved files and data.
+- Network capacity: how much data it can send and receive.
 
-- **Load scalability:** more requests, users, events, data or background jobs.
-- **Size scalability:** larger datasets, tenants, files or indexes.
-- **Geographic scalability:** users and services distributed across regions with latency and data-locality constraints.
+The website needs a way to handle more work. This is called **scaling**.
 
-Always state what is growing. “We need to scale” is incomplete until you know whether reads, writes, storage, connections, CPU work, memory or geographic reach is increasing.
+## 2. What does scaling mean?
 
-## 2. Vertical scaling (scale up)
+Scaling means changing the system so it can handle more users or more work.
 
-Vertical scaling means giving one machine more resources: more CPU cores, RAM, faster storage or network bandwidth.
+There are two basic ways.
 
-Example: a database server moves from 8 CPU cores and 32 GB RAM to 32 cores and 256 GB RAM.
+### 2.1 Vertical scaling: make one server bigger
 
-**Advantages**
-- Simple architecture: fewer machines and fewer network hops.
-- Easier transactions and local coordination.
-- Fewer distributed failure modes.
-- Often a good first step for a small system.
+Imagine your shop has one cashier. During busy hours, you replace the cashier's small counter with a much bigger counter and a faster computer.
 
-**Disadvantages**
-- Hardware has an upper limit.
-- Large machines can be expensive and have long provisioning times.
-- One machine can remain a single point of failure.
-- A larger machine does not automatically solve a poor query, lock contention or bad data model.
+In a server, vertical scaling means giving one machine more CPU, RAM, or storage.
 
-Vertical scaling is often sensible before introducing distributed complexity. A single well-tuned relational database can support substantial workloads.
+~~~mermaid
+flowchart TD
+  A["Small server<br/>2 CPU, 4 GB RAM"] --> B["Bigger server<br/>8 CPU, 32 GB RAM"]
+~~~
 
-## 3. Horizontal scaling (scale out)
+**Good points:**
+- Easy to understand.
+- Often requires fewer code changes.
+- Useful when the application is still small.
 
-Horizontal scaling means adding more machines or instances and distributing work among them.
+**Problems:**
+- Bigger machines cost more.
+- There is a maximum size.
+- If that one machine fails, the service may stop.
 
-Example: instead of one application server handling 2,000 requests/s, run four application instances behind a load balancer, each handling approximately 500 requests/s under the same workload.
+### 2.2 Horizontal scaling: use more servers
 
-`Approximate capacity = instance count × sustainable capacity per instance`
+Instead of making one cashier faster, open more counters and let customers use different counters.
 
-This is only an estimate. Shared dependencies—database, cache, queue, network or a third-party API—may become the next bottleneck. Four web servers do not provide four times the end-to-end capacity if all requests overload one database.
+For a website, horizontal scaling means running the application on multiple machines.
 
-**Advantages**
-- Capacity can grow incrementally.
-- Can improve availability when instances are spread across failure domains.
-- Allows rolling deployments and elastic capacity.
-- Commodity instances may be cheaper than one very large server.
-
-**Disadvantages**
-- Requires routing and service discovery.
-- Network calls and partial failures become normal.
-- State coordination, consistency and data partitioning become harder.
-- Debugging and operations require better telemetry.
-
-## 4. Stateless services: the foundation of easy horizontal scaling
-
-A service instance is stateless when it does not need to retain client-specific session state locally between requests in order to process the next request.
-
-Suppose a user logs in on server A. If the session exists only in server A's process memory, the next request may be routed to server B, which does not know that the user is logged in. This creates a sticky-session dependency.
-
-A common scalable design stores session state in a shared system:
-- signed, short-lived access token for suitable identity claims;
-- shared session store such as Redis or a database;
-- durable database for business data;
-- object storage for uploaded files.
-
-Now any healthy application instance can handle the next request.
-
-**Important:** stateless does not mean “the whole system has no state.” It means application instances do not own irreplaceable per-user state in local memory. The system still has state in databases, caches, queues and object stores.
-
-### Architecture comparison
-
-```mermaid
-flowchart TB
- subgraph Before["Sticky local session"]
-  U[User] --> LB1[Load balancer]
-  LB1 --> A1[App A: session in RAM]
-  LB1 --> B1[App B: no session]
- end
- subgraph After["Shared session / token"]
-  U2[User] --> LB2[Load balancer]
-  LB2 --> A2[App A]
-  LB2 --> B2[App B]
-  A2 --> S[(Shared session store)]
-  B2 --> S
- end
-```
-
-With shared session storage, either instance can validate the session. With signed tokens, an instance can validate the token signature and claims without fetching a session on every request, but revocation and token lifetime need careful design.
-
-## 5. Scale the complete request path
-
-A typical web application contains multiple capacity boundaries:
-
-```mermaid
+~~~mermaid
 flowchart LR
- C[Clients] --> LB[Load balancer]
- LB --> A1[App instance 1]
- LB --> A2[App instance 2]
- LB --> A3[App instance 3]
- A1 --> R[(Cache)]
- A2 --> R
- A3 --> R
- R --> D[(Database)]
- A1 --> Q[(Queue)]
- A2 --> Q
- A3 --> Q
- Q --> W[Workers]
- A1 --> O[(Object storage)]
-```
+  U["Users"] --> L["Traffic distributor"]
+  L --> A["Server 1"]
+  L --> B["Server 2"]
+  L --> C["Server 3"]
+~~~
 
-Adding application instances can increase request handling capacity, but it can also multiply pressure on the database. If each instance opens 100 database connections, 20 instances could attempt 2,000 connections. The database may become less stable, not more scalable.
+A traffic distributor (later called a load balancer) sends requests to the available servers.
 
-Scale each layer according to its workload:
-- application tier: CPU, memory, request concurrency;
-- database: query efficiency, IOPS, connections, write throughput;
-- cache: hit ratio, memory, network and hot keys;
-- queue: backlog, oldest message age and consumer throughput;
-- workers: CPU/GPU, concurrency, downstream limits;
-- object storage/CDN: bytes, request rate and egress.
+**Good points:**
+- Add more servers when traffic grows.
+- One server can fail while others continue, if the system is designed for it.
+- Capacity can grow gradually.
 
-## 6. Scaling is limited by bottlenecks
+**Problems:**
+- More machines mean more coordination.
+- All servers must access shared data correctly.
+- Deployment, monitoring and debugging become more complex.
 
-Amdahl's Law gives intuition for why optimizing only part of a workload has a limit. If fraction P of a workload can be sped up by factor S, total speedup is:
+## 3. When should we use each one?
 
-`Speedup = 1 / ((1 - P) + P/S)`
+| Situation | Possible choice |
+|---|---|
+| Small application, low traffic | One server |
+| One server is running out of RAM/CPU | Bigger server first |
+| Traffic keeps growing | Multiple application servers |
+| Need to survive one server failure | Multiple servers across failure zones |
+| Database is the bottleneck | Improve database design or scale the database |
 
-Example: 80% of a request's time is spent in a database operation and 20% elsewhere. If the database work becomes 4× faster:
+A useful lesson: horizontal scaling is powerful, but it is not free. Start simple and add complexity when there is a real reason.
 
-`Speedup = 1 / (0.20 + 0.80/4) = 1 / 0.40 = 2.5×`
+## 4. The first problem with multiple servers: where is the user's information?
 
-Even a 4× improvement to one part produces only 2.5× overall speedup under these assumptions. If the bottleneck moves to another component, measure again.
+Imagine you log in on Server 1. The server remembers that you are logged in using its own memory.
 
-## 7. Capacity calculation: adding instances
+Then your next request goes to Server 2. Server 2 has never seen you. It says, "I don't know who you are."
 
-Assume a stateless API instance sustains 400 requests/s while meeting its p95 latency target. Peak demand is 2,400 requests/s. We want 30% spare capacity for bursts and one instance failure.
+This is a problem.
 
-Required capacity:
+~~~mermaid
+sequenceDiagram
+  participant U as User
+  participant L as Traffic distributor
+  participant S1 as Server 1
+  participant S2 as Server 2
+  U->>L: Login
+  L->>S1: Request
+  S1->>S1: Save login only in its memory
+  S1-->>U: Login successful
+  U->>L: Open profile
+  L->>S2: Next request
+  S2-->>U: Login information not found
+~~~
 
-`Target = 2,400 × 1.30 = 3,120 requests/s`
+We need a better way to store information that every server can access.
 
-Instances required at the measured per-instance capacity:
+## 5. Stateless servers: a simple explanation
 
-`ceil(3,120 / 400) = 8 instances`
+A server is called **stateless** when it does not depend on its own temporary memory to remember important information between requests.
 
-If one instance must be allowed to fail without violating the target, provision 9 instances or explicitly include N-1 capacity in the calculation. This assumes load is evenly distributed and shared dependencies can support the same throughput. Verify those assumptions with a load test.
+Instead, shared information is stored somewhere all application servers can access, such as:
+- A database.
+- A shared cache such as Redis.
+- A secure session store.
+- A signed authentication token, when appropriate.
 
-## 8. Common scaling patterns
+~~~mermaid
+flowchart TD
+  U["User"] --> L["Traffic distributor"]
+  L --> S1["Server 1"]
+  L --> S2["Server 2"]
+  L --> S3["Server 3"]
+  S1 --> D[("Shared database / session store")]
+  S2 --> D
+  S3 --> D
+~~~
 
-- **Read replicas:** move read traffic away from the primary database, accepting possible replication lag.
-- **Caching:** avoid repeating expensive reads; define freshness and invalidation.
-- **Queues and workers:** separate slow or bursty work from synchronous user requests.
-- **Partitioning/sharding:** distribute large datasets and write load across partitions.
-- **CDN:** serve cacheable content near users.
-- **Autoscaling:** add/remove instances based on meaningful metrics, with warm-up and cooldown.
-- **Load shedding:** reject low-priority work when the system is saturated instead of failing every request.
+Now any server can handle the next request because the important information is not trapped inside one server.
 
-Each pattern solves a different bottleneck. Do not add a queue to fix a slow indexed query, or add a cache to fix CPU-heavy image processing without first identifying the bottleneck.
+### Real-life example: shopping cart
 
-## 9. Failure modes introduced by scale-out
+Bad approach:
+- User adds a phone to the cart.
+- Server 1 stores the cart only in its RAM.
+- Next request reaches Server 2.
+- The cart appears empty.
 
-1. **Instance failure:** load balancer health checks should remove unhealthy instances.
-2. **Uneven load:** long-lived connections or sticky sessions can overload one instance.
-3. **Shared dependency overload:** more app instances increase DB/cache/third-party traffic.
-4. **Cold start:** new instances may need time to load code, warm caches or establish pools.
-5. **Autoscaling lag:** traffic can spike faster than instances start.
-6. **State leakage:** local files or in-memory sessions disappear when an instance is replaced.
-7. **Retry amplification:** clients retry failed requests and increase offered load.
+Better approach:
+- Store the cart in a shared database or cache.
+- Every server can read the same cart.
+- The user can reach any server and still see the items.
 
-A scalable service needs bounded queues, deadlines, retries with backoff and jitter, graceful shutdown, readiness checks and observability.
+## 6. Does stateless mean the application stores no data?
 
-## 10. Practical lab: stateless API
+No. This is a common misunderstanding.
 
-Build a tiny API with two application processes. Store user sessions in a shared Redis instance or use signed tokens. Route requests alternately to both processes. Verify that login on instance A is followed by a valid request on instance B.
+Stateless means the application server does not rely on its own local memory to remember the user's previous request. The system still stores data in databases, caches, or other shared services.
 
-Suggested test cases:
-- login, then route to another instance;
-- restart one app instance;
-- restart all app instances while preserving shared state;
-- make the session store unavailable;
-- expire or revoke a token;
-- send 10× traffic and inspect the database connection pool.
+For example:
+- User profile: database.
+- Shopping cart: database or shared cache.
+- Login session: shared session store or token.
+- Temporary calculation inside one request: server memory is fine.
 
-Record p50/p95/p99, successful RPS, error rate, CPU, memory, DB connections and queue depth.
+## 7. What is a load balancer?
 
-## 11. Interview questions and answers
+A load balancer is like a person at the entrance of a busy shop who sends customers to different counters.
 
-**Q1. Vertical vs horizontal scaling?** Vertical adds resources to one machine; horizontal adds machines and distributes workload. Vertical is simpler; horizontal offers more elastic capacity but introduces distributed coordination and partial failures.
+It receives incoming requests and forwards them to application servers.
 
-**Q2. Does horizontal scaling always increase throughput linearly?** No. Shared dependencies, coordination, locks, hot partitions, network overhead and uneven routing limit the gain.
+~~~mermaid
+flowchart LR
+  U1["User A"] --> LB["Load balancer"]
+  U2["User B"] --> LB
+  U3["User C"] --> LB
+  LB --> S1["App server 1"]
+  LB --> S2["App server 2"]
+  LB --> S3["App server 3"]
+~~~
 
-**Q3. What does stateless service mean?** Any healthy instance can process a request without relying on client state held only in that instance's local memory.
+It can use different rules:
+- Send requests one by one to each server.
+- Send more work to powerful servers.
+- Prefer servers with fewer active requests.
+- Avoid servers that are unhealthy.
 
-**Q4. Is JWT automatically better than server-side sessions?** No. JWT can reduce session lookups but makes revocation, token lifetime, claim freshness and key rotation important. Shared sessions can be easier to revoke and update.
+We will study these rules in detail in Day 10.
 
-**Q5. Why can adding web servers make a database outage more likely?** More web instances may create more DB connections and queries, overwhelming the shared database.
+## 8. What happens when one server fails?
 
-**Q6. When would you keep a monolith on one machine?** When workload and availability needs are modest and operational simplicity is valuable. Scale only when measurements justify complexity.
+Suppose there are three servers and Server 2 crashes.
 
-**Q7. What is a bottleneck?** The resource or component that constrains end-to-end throughput or latency under a particular workload.
+A good load balancer checks which servers are healthy. It stops sending new requests to Server 2 and continues using Server 1 and Server 3.
 
-**Q8. How do you design for N-1 capacity?** Ensure remaining healthy instances can carry target load after one instance or failure domain is lost; verify shared dependencies also survive.
+~~~mermaid
+flowchart TD
+  U["Users"] --> LB["Load balancer"]
+  LB --> A["Server 1: Healthy"]
+  LB --> B["Server 2: Failed"]
+  LB --> C["Server 3: Healthy"]
+  LB -. "No new traffic" .-> B
+~~~
 
-**Q9. What is the role of a load balancer?** Distribute requests among healthy instances according to routing and health policies; it does not fix an overloaded downstream database.
+But remember: if all three servers depend on one database and that database fails, the website may still stop working. Adding application servers does not automatically remove every single point of failure.
 
-**Q10. What should trigger autoscaling?** A metric correlated with demand and user impact—such as queue age, CPU, in-flight requests or request rate—plus safeguards for startup time and dependency capacity.
+## 9. How many servers do we need?
 
-## 12. Assignments with worked solutions
+Do not guess. Measure the work.
 
-**A.** Each instance handles 250 requests/s. Peak load is 1,500 requests/s. You need 25% headroom and one-instance failure tolerance. How many instances?
+For example:
+- One server can safely handle 500 requests per second in our test.
+- The website receives 1,200 requests per second.
+- We may need at least three servers to handle the average load with some spare capacity.
 
-Solution: target = 1,500 × 1.25 = 1,875 requests/s. Need ceil(1,875/250) = 8 instances to meet target. To tolerate one failure while maintaining this capacity, provision 9 instances (8 remaining). Assumes even distribution and no shared bottleneck.
+This is only a rough starting point. Real capacity depends on request complexity, database usage, memory, network, and traffic spikes. Later we will learn how to estimate capacity properly.
 
-**B.** A service stores sessions only in local memory. Explain two ways to make it horizontally scalable.
+## 10. A small practical experiment
 
-Solution: move sessions to shared storage, or use signed tokens for suitable session claims. Explain revocation, expiry, key rotation and dependency failure behavior.
+You can simulate the idea using Python. Each server is represented by a function.
 
-**C.** App instances doubled, but throughput did not improve and DB latency doubled. What next?
+~~~python
+servers = ["server-1", "server-2", "server-3"]
+next_server = 0
 
-Solution: inspect query rate, pool wait, DB CPU/IOPS, lock waits, cache hit ratio and connection count. Reduce redundant reads, tune queries/indexes, pool connections and possibly use replicas or caching if read patterns permit.
+def choose_server():
+    global next_server
+    server = servers[next_server]
+    next_server = (next_server + 1) % len(servers)
+    return server
 
-## 13. Further reading
+for request_number in range(9):
+    print(request_number + 1, "->", choose_server())
+~~~
 
-- [Google SRE Books](https://sre.google/books/) — overload, capacity and reliability.
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/) — production scaling and failure behavior.
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/) — scalability patterns.
-- [Kubernetes Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — one implementation of horizontal scaling.
-- [The Tail at Scale](https://research.google/pubs/the-tail-at-scale/) — tail behavior in large services.
+This is a tiny example of round-robin distribution. It does not check whether a server is healthy or how busy it is. A real load balancer does more.
 
-## 14. Self-check
+## 11. Interview example: scale a simple URL shortener
 
-- [ ] I can explain scale-up and scale-out with real examples.
-- [ ] I can identify the bottleneck in a multi-tier architecture.
-- [ ] I can explain stateless application instances and where state belongs.
-- [ ] I can estimate N-1 instance capacity with headroom.
-- [ ] I can explain why horizontal scaling is not linear.
-- [ ] I can describe failure modes and metrics to monitor.
+Remember yesterday's URL shortener.
 
-**Key takeaway:** scale the bottleneck, not the diagram. Stateless application instances make scale-out easier, but databases, caches, queues and network dependencies still need their own capacity and failure plans.
+At first:
+- One backend server receives create and redirect requests.
+- One database stores short-code mappings.
+
+As users grow:
+1. Run multiple copies of the backend.
+2. Put a load balancer in front.
+3. Keep link data in a shared database.
+4. Do not store important link mappings only in backend RAM.
+5. Later, add a cache for popular short links if the database is receiving too many repeated reads.
+
+~~~mermaid
+flowchart TD
+  U["Users"] --> LB["Load balancer"]
+  LB --> A["URL service 1"]
+  LB --> B["URL service 2"]
+  LB --> C["URL service 3"]
+  A --> R[("Shared database")]
+  B --> R
+  C --> R
+~~~
+
+Notice that we did not add Kafka, Kubernetes or microservices. We solved the problem with only the pieces we needed.
+
+## 12. Questions with answers
+
+**Q1. What is vertical scaling?**  
+Making one server bigger by adding CPU, RAM, or storage.
+
+**Q2. What is horizontal scaling?**  
+Adding more servers and distributing requests among them.
+
+**Q3. Which is easier?**  
+Vertical scaling is usually easier at the beginning. Horizontal scaling can grow further but introduces coordination and shared-state challenges.
+
+**Q4. What is a stateless application server?**  
+A server that does not depend on its own local memory to remember information between user requests. Shared state is stored in a database, cache, session store, or another shared system.
+
+**Q5. Does adding three backend servers mean the database can handle three times more traffic?**  
+No. The database may become the bottleneck because all three servers send it requests.
+
+**Q6. Why do we need a load balancer?**  
+To distribute incoming work across servers and stop sending new traffic to unhealthy servers.
+
+## 13. Exercises with solutions
+
+### Exercise 1: One server is using 100% CPU
+
+**Question:** What can you do?
+
+**Solution:** First measure what is using CPU. Optimize slow code or queries. If the machine is simply too small, increase its capacity. If the application can run on multiple instances, add servers behind a load balancer. Do not add servers before checking whether the database or another dependency is the real bottleneck.
+
+### Exercise 2: Cart disappears after refresh
+
+**Question:** What might be wrong?
+
+**Solution:** The cart may exist only in browser or server memory and may not be saved correctly. Store it in persistent or shared storage and associate it with the authenticated user or a secure guest-cart identifier.
+
+### Exercise 3: Server 2 crashes
+
+**Question:** How can the website continue working?
+
+**Solution:** Run multiple application instances. Use health checks so the load balancer stops sending new requests to the failed instance. Make sure user data is stored outside that instance and that the database also has an availability plan.
+
+### Exercise 4: Should every small website use ten servers?
+
+**Solution:** No. More servers add cost and operational complexity. Start with the simplest design that meets expected traffic and reliability needs. Scale when measurements show a limit.
+
+## 14. What you should be able to explain
+
+- Why a server becomes slow when users increase.
+- Vertical scaling versus horizontal scaling.
+- What a load balancer does.
+- Why local server memory causes problems with multiple servers.
+- What stateless means—and what it does not mean.
+- Why a shared database can become the next bottleneck.
+
+## 15. Chapter recap
+
+A popular website needs more capacity. You can make one server bigger or use multiple servers. Multiple servers need a way to distribute requests and share important user data. A stateless application server does not keep important session data only in its own memory. This makes it easier to add servers and survive individual server failures.
+
+The next chapter explains how to know whether a system is actually fast or slow.
