@@ -1,59 +1,100 @@
-# Day 08 — SQL indexes and query optimization
+# Day 08 — Real-Time Communication: WebSockets, Long Polling and SSE
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Chapter standard:** standalone textbook chapter with first-principles explanation, practical system-design context, worked examples, interview questions, exercises and primary references.
 
-### Day 08 — SQL indexes and query optimization
+## 1. Why real-time communication is different
 
-**Why it matters.** SQL indexes and query optimization is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Traditional request/response works when a client asks and the server responds. Chat, live dashboards, multiplayer applications and collaborative tools also need the server to deliver updates when the client has not just made a request.
 
-**Real-world problem.** Optimize a query that filters orders by customer and sorts by newest first.
+Three common choices are long polling, Server-Sent Events (SSE) and WebSockets. They differ in directionality, connection lifecycle, browser support, infrastructure needs and message semantics.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. Long polling
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+The client sends an HTTP request. The server holds it until an event is available or a timeout occurs, then responds. The client immediately opens the next request.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Advantages: works with ordinary HTTP infrastructure and is relatively simple. Disadvantages: repeated request overhead, server-held requests and reconnect races.
+
+Use it when update frequency is low and compatibility/simplicity matters more than connection efficiency.
+
+## 3. Server-Sent Events (SSE)
+
+SSE is a server-to-client event stream over HTTP. The client opens an EventSource connection and the server sends text events. It supports event IDs and automatic reconnect behavior in browsers.
+
+Good for notifications, dashboards and progress updates where communication is primarily one-way. The client sends commands using normal HTTP endpoints.
+
+Consider proxy buffering, idle timeouts, connection limits, reconnect behavior, event IDs and replay support.
+
+## 4. WebSockets
+
+WebSockets begin with an HTTP upgrade (in common HTTP/1.1 deployments) and then provide a persistent full-duplex channel. Both client and server can send messages over the connection.
+
+Good for chat, presence, collaborative editing, multiplayer and interactive control. The application still needs to define message schema, authentication, authorization, ordering, acknowledgements, replay, heartbeat and backpressure.
+
+## 5. Comparison
+
+| Feature | Long polling | SSE | WebSocket |
+|---|---|---|---|
+| Direction | Client request, server response | Server → client | Full duplex |
+| Connection | Repeated held HTTP requests | Long-lived HTTP stream | Persistent upgraded connection |
+| Browser API | Fetch/XHR | EventSource | WebSocket |
+| Best fit | Infrequent updates | One-way event stream | Interactive two-way messaging |
+| Main concerns | Request churn and timeout | Proxy buffering/reconnect | Connection state, fanout and backpressure |
+
+## 6. Architecture for real-time delivery
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ C[Mobile / Browser] --> GW[Realtime gateway]
+ GW --> REG[(Connection registry)]
+ GW <--> BUS[(Pub/Sub or event stream)]
+ BUS --> W[Message workers]
+ W --> DB[(Message store)]
+ W --> PUSH[Push provider for offline users]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+A gateway owns live connections, but it should not necessarily own durable message history. Store messages durably, publish events, and route to the gateway holding the recipient connection. If the recipient is offline, queue/persist and deliver on reconnect.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 7. Reconnect, ordering and delivery
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+Networks change. Mobile devices sleep, switch Wi-Fi/cellular and lose connections. A robust client should:
+- reconnect with exponential backoff and jitter;
+- send last-seen event/message ID;
+- deduplicate repeated messages;
+- recover missed events from durable storage;
+- acknowledge receipt where the product needs delivery status.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Do not promise exactly-once delivery from a socket. A connection can break after server send but before the client processes the message. Use message IDs, acknowledgements and idempotent processing.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 8. Capacity considerations
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+Long-lived connections consume file descriptors, memory and connection state. If there are 1 million online clients and each connection consumes 20 KB of effective memory, connection state alone is approximately 20 GB across the fleet, before application buffers and runtime overhead. Measure actual memory per connection and distribute connections across gateways.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+Fanout can dominate: one message to a group of 100,000 recipients creates much more work than one point-to-point message. Apply backpressure and define behavior for slow consumers.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## 9. Interview questions
+
+1. When choose SSE? Primarily one-way server-to-client updates.
+2. When choose WebSockets? Full-duplex low-latency interaction.
+3. Does WebSocket guarantee durable delivery? No; persist messages and implement acknowledgements/replay.
+4. Why heartbeats? Detect stale connections and keep intermediary idle timeouts from silently expiring connections.
+5. How handle reconnect? Backoff/jitter, resume token/last event ID, dedupe and replay.
+6. What is backpressure? A slow consumer cannot process data as fast as it arrives; bound buffers and slow/drop/disconnect according to policy.
+7. How scale one million connections? Multiple gateways, connection-aware routing, shared registry/pub-sub and durable message storage.
+
+## 10. Assignment and solution
+
+**Scenario:** build live order tracking. The server sends status updates; the client rarely sends commands.
+
+**Solution:** SSE is a good starting choice. Use authenticated SSE connection, event IDs, durable order-status history and normal HTTP commands. If the product later needs bidirectional low-latency interaction, consider WebSockets. Ensure reconnect can replay events after last ID.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [RFC 6455 — WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455)
+- [WHATWG Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+- [MDN WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API)
+- [Google Cloud Load Balancing — WebSocket support](https://docs.cloud.google.com/load-balancing/docs/https)
 
-Use official product documentation to verify implementation details; use books and papers for the underlying concepts.
+## Self-check
+- [ ] I can choose between long polling, SSE and WebSockets.
+- [ ] I can design reconnect and replay.
+- [ ] I understand connection memory and fanout.
+- [ ] I can explain why sockets do not provide exactly-once business delivery.
