@@ -72,3 +72,96 @@ A user-specific profile endpoint is accidentally cached at a shared CDN. What is
 - [ ] I can distinguish forward proxy, reverse proxy and CDN.
 - [ ] I can explain cache key, TTL, ETag and invalidation.
 - [ ] I can identify risks of caching private data.
+
+
+---
+
+## Advanced chapter: proxies and CDNs in production
+
+### 1. Forward proxy versus reverse proxy
+
+~~~mermaid
+flowchart LR
+  subgraph ClientSide["Forward proxy"]
+    U["User device"] --> F["Forward proxy"] --> W["Internet service"]
+  end
+  subgraph ServerSide["Reverse proxy"]
+    C["Internet client"] --> R["Reverse proxy"] --> O["Origin application"]
+  end
+~~~
+
+A forward proxy acts on behalf of clients, often for egress control, filtering, privacy, or caching. A reverse proxy acts on behalf of servers, hiding origin topology and providing TLS termination, routing, caching, compression, and protection.
+
+### 2. CDN request path
+
+~~~mermaid
+sequenceDiagram
+  participant U as User
+  participant D as DNS / CDN edge
+  participant E as Edge cache
+  participant O as Origin
+  U->>D: Resolve static.example.com
+  D-->>U: Nearby edge address
+  U->>E: GET /assets/app.js
+  alt Cache hit
+    E-->>U: Cached object
+  else Cache miss
+    E->>O: Fetch object
+    O-->>E: Object + cache headers
+    E-->>U: Object
+  end
+~~~
+
+A CDN is a geographically distributed delivery system. It can cache static objects, terminate TLS, route traffic, absorb traffic spikes, and apply edge security policies. The edge location is not necessarily the physically nearest location; routing and provider topology determine selection.
+
+### 3. Cache keys and cache correctness
+
+A cache key commonly includes scheme, host, path, and selected query/header dimensions. If the response varies by language, device, authorization, or cookie, the cache policy must account for that variation. A missing cache-key dimension can leak one user's response to another.
+
+Use:
+- Content-hashed URLs for immutable static assets.
+- Short freshness plus validators for frequently updated public data.
+- Private/no-store behavior for sensitive personalized data.
+- Explicit query parameter normalization.
+- Purge/versioning strategy for invalidation.
+
+### 4. Cache hierarchy
+
+~~~mermaid
+flowchart TD
+  B["Browser cache"] --> E["CDN edge cache"]
+  E --> S["Regional shield cache"]
+  S --> R["Reverse proxy cache"]
+  R --> O["Origin application"]
+  O --> DB["Database / object store"]
+~~~
+
+A shield cache can reduce duplicate origin fetches from many edge locations. Cache stampede protection, request coalescing, stale-while-revalidate, and origin rate limits help protect the origin during expiry spikes.
+
+### 5. Proxy headers and trust
+
+Headers such as Forwarded and X-Forwarded-For can carry original client information. They are trustworthy only when inserted or sanitized by a trusted proxy. If an application accepts arbitrary client-supplied forwarded headers, attackers may spoof client IPs and bypass IP-based controls.
+
+Define exactly which proxy hops are trusted. Log both the direct peer address and the validated client address when appropriate.
+
+### 6. TLS and origin protection
+
+TLS may terminate at the CDN/reverse proxy. Secure the edge-to-origin path with TLS, and consider mutual TLS or origin authentication so attackers cannot bypass the CDN and contact the origin directly. Restrict origin ingress to trusted edge networks where feasible.
+
+### 7. Failure modes
+
+- Cache poisoning from incorrect cache keys.
+- Stale content after a deployment.
+- Origin overload after mass cache expiry.
+- Large uploads rejected by proxy body-size limits.
+- WebSocket disconnects from short idle timeouts.
+- Redirect loops from incorrect scheme/forwarded-proto handling.
+- Client IP spoofing from untrusted forwarded headers.
+
+### 8. Interview questions and solved exercise
+
+**Why use a reverse proxy?** Centralizes TLS, routing, compression, caching, request limits, and origin protection without embedding these concerns in every application.
+
+**How can a CDN reduce origin load?** Cache reusable responses at edge locations, coalesce simultaneous misses, and serve stale content when policy permits.
+
+**Design a global static asset service:** Put versioned assets in object storage, publish through a CDN, use content-hashed paths and long immutable TTLs, enable compression, protect origin access, and monitor hit ratio, origin fetch rate, 4xx/5xx, and edge latency.
