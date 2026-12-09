@@ -1,57 +1,67 @@
-# Day 28 — Security architecture and threat modeling
+# Day 28 — CAP, PACELC and Consistency Models
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the architecture pattern, its guarantees, trade-offs, operational risks and interview use cases.
 
-### Day 28 — Security architecture and threat modeling
+## 1. Why consistency matters
 
-**Why it matters.** Security architecture and threat modeling is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Replicas can disagree temporarily or permanently. A consistency model defines what values a read is allowed to return relative to completed writes and concurrent operations. Choose guarantees from product invariants, not database marketing labels.
 
-**Real-world problem.** A file-sharing service must prevent account takeover and cross-tenant data leaks.
+## 2. Strong consistency / linearizability
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+Linearizability makes each operation appear to take effect atomically at one point between invocation and response, respecting real-time order. If write W completes before read R begins, R must observe W or a later write. It is useful for inventory reservations, account balances and unique ownership, but can cost latency/availability across regions.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+“Strong consistency” is used loosely; specify the exact guarantee (linearizability, serializability, read-your-writes, etc.).
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. Eventual and causal consistency
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+- **Eventual consistency:** if updates stop and replicas can communicate, replicas eventually converge. A read may temporarily return stale data.
+- **Causal consistency:** causally related operations are observed in causal order; concurrent operations may be seen in different orders.
+- **Read-your-writes:** a client sees its own completed writes.
+- **Monotonic reads:** once a client sees a value, later reads do not move backward.
+- **Sequential consistency:** operations appear in one total order consistent with each process's program order, but not necessarily real-time order.
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 4. CAP theorem
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+During a network partition, a distributed data system cannot guarantee both:
+- **Consistency** in the linearizable sense;
+- **Availability** in the CAP sense (every request to a non-failing node receives a non-error response).
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+Partition tolerance is not an optional feature in a real distributed system; networks can partition. The practical choice during partition is whether to reject/timeout some operations to preserve consistency or accept operations that may temporarily diverge.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+CAP is about partition scenarios, not a statement that normal operation must choose only two properties.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 5. PACELC
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+PACELC extends the discussion:
+- If Partition (P), choose between Availability (A) and Consistency (C).
+- Else (E), even without a partition, choose between Latency (L) and Consistency (C).
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+A system may pay cross-region coordination latency to preserve strong consistency during normal operation.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## 6. Choose per operation
+
+| Operation | Possible requirement |
+|---|---|
+| Bank transfer ledger | Strong transactional correctness |
+| Product description | Eventual freshness may be acceptable |
+| Like count | Approximate/eventual may be acceptable |
+| Cart | Read-your-writes and conflict-aware updates |
+| Inventory reservation | Atomic conditional update / strong invariant |
+
+## 7. Interview questions
+
+1. Does CAP mean “pick any two”? No; the trade-off is specifically during partitions, and definitions matter.
+2. What does PACELC add? Normal-operation latency/consistency trade-off.
+3. Is eventual consistency data loss? Not inherently; it describes convergence, not durability.
+4. Can a system offer different consistency per operation? Yes; choose based on invariants and API contract.
+5. Why is linearizability expensive across regions? Coordination and network round trips can add latency and reduce availability during partition.
+
+## 8. Exercise and answer
+
+Design likes and bank balances. **Answer:** like count can often tolerate eventual consistency or approximate aggregation; bank balance/ledger needs atomic, strongly coordinated correctness. Do not choose one global consistency level for all data.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Gilbert and Lynch CAP proof](https://doi.org/10.1145/564585.564601)
+- [PACELC paper — Daniel Abadi](https://www.cs.umd.edu/~abadi/papers/abadi-pacelc.pdf)
+- [Jepsen consistency models](https://jepsen.io/consistency)
+- [Amazon S3 strong consistency announcement](https://aws.amazon.com/s3/consistency/)
