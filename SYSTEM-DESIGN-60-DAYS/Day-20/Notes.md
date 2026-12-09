@@ -1,57 +1,66 @@
-# Day 20 — Object storage and file upload systems
+# Day 20 — Redis, Memcached and CDN Caching in Production
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain cache placement, read/write semantics, freshness, memory policy and failure handling; choose a strategy from workload evidence.
 
-### Day 20 — Object storage and file upload systems
+## 1. Redis
 
-**Why it matters.** Object storage and file upload systems is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Redis is an in-memory data structure server supporting strings, hashes, lists, sets, sorted sets, streams and other structures. It is commonly used for caching, sessions, counters, queues/streams and coordination primitives. Understand persistence, replication, cluster mode, eviction, latency and memory overhead before treating it as a generic database.
 
-**Real-world problem.** Users upload multi-gigabyte videos over unreliable mobile connections.
+Useful patterns:
+- string key with TTL for cached JSON;
+- hash for structured session/profile fields;
+- sorted set for ranking or time-ordered score collections;
+- set for membership;
+- atomic scripts for multi-step counters/rate limit updates.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+Redis data structures do not remove the need for correct key design, atomicity and failure handling.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+## 2. Memcached
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Memcached is a simple distributed in-memory key-value cache. It is often attractive for straightforward ephemeral object caching. It does not aim to provide the same rich data structures and persistence/replication feature set as Redis. Simplicity can be a benefit when only basic caching is required.
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+## 3. CDN cache
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+CDN caches content at edge locations. Use cache-control headers, immutable versioned assets, correct cache keys and purge/revalidation. Public static assets are ideal. Private user data requires careful cache isolation and usually should not be shared publicly.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 4. Redis vs Memcached
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+| Need | Redis | Memcached |
+|---|---|---|
+| Simple ephemeral key/value | Yes | Yes |
+| Rich data structures | Yes | No, basic values |
+| Atomic scripts/operations | Richer options | Limited |
+| Persistence options | Available | Generally treated as ephemeral |
+| Typical fit | Cache + counters/session/structures | Simple object cache |
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Evaluate operational maturity, latency, memory behavior, failure semantics and managed service support.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 5. Production checklist
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+- Define key naming and TTL policy.
+- Estimate memory including key/value/object overhead.
+- Monitor hit/miss ratio, evictions, memory fragmentation, CPU, network and command latency.
+- Avoid unbounded keys and high-cardinality key explosions.
+- Protect against cache stampedes and hot keys.
+- Define behavior when cache is unavailable.
+- Separate cache data from authoritative business records.
+- Restrict network access and credentials; rotate secrets.
+- Test failover, backup/restore if persistence matters, and cluster resharding.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 6. Interview questions
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+1. When Redis vs Memcached? Redis for richer structures/atomic operations; Memcached for simple ephemeral object caching where simplicity fits.
+2. Is Redis always durable? No; durability depends on persistence configuration and replication/acknowledgement semantics.
+3. Can cache be source of truth? Only if explicitly designed as durable authoritative storage; ordinary cache design assumes another source of truth.
+4. What metrics matter? Hit ratio, latency, evictions, memory, CPU, network, hot keys and origin load.
+5. Why not cache every response? Memory, invalidation, staleness, security and low-reuse data can make caching harmful.
+
+## 7. Exercise and solution
+
+Choose storage for (a) login sessions, (b) a simple rendered product object, (c) popular public images, (d) a leaderboard. **Answer:** Redis can support sessions and sorted-set leaderboard; Memcached can cache simple objects; CDN should deliver public images. Validate authorization and use DB as authority for critical account/order facts.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Memcached documentation](https://docs.memcached.org/)
+- [MDN HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching)
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111)
