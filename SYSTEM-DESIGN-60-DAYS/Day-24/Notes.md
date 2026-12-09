@@ -1,57 +1,73 @@
-# Day 24 — Idempotency, deduplication and exactly-once effects
+# Day 24 — Consensus Algorithms: Paxos, Raft and Replicated Logs
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the distributed-systems guarantee, identify assumptions and failure cases, and defend the design in an interview.
 
-### Day 24 — Idempotency, deduplication and exactly-once effects
+## 1. What is consensus?
 
-**Why it matters.** Idempotency, deduplication and exactly-once effects is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Consensus lets distributed nodes agree on a value or ordered sequence despite some failures, under stated timing and fault assumptions. It is used for replicated logs, metadata, configuration, leader election and coordination.
 
-**Real-world problem.** A payment request times out after the bank has already processed it.
+Two properties:
+- **Safety:** nothing bad happens; nodes do not commit conflicting values for the same log position.
+- **Liveness:** something good eventually happens; the system makes progress when assumptions allow it.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+A network partition or slow node makes progress difficult. Consensus protocols use quorums and timeouts but cannot make an asynchronous network perfectly predictable.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+## 2. Quorums and majority
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+For N=5 nodes, a majority is 3. If two majorities are chosen from the same 5-node set, they intersect in at least one node. This intersection helps preserve safety when protocol rules prevent a node from voting inconsistently.
+
+A majority can tolerate up to floor((N-1)/2) crash failures for a 2f+1 cluster, assuming network and storage behavior satisfy the protocol.
+
+## 3. Raft overview
+
+Raft divides consensus into leader election, log replication and safety:
+1. Nodes begin as followers.
+2. If a follower does not hear from a leader, it starts an election and increments its term.
+3. Candidate requests votes.
+4. A majority elects a leader.
+5. Leader appends client commands to its log and replicates entries.
+6. Once committed according to Raft rules, entries are applied to the state machine.
 
 ```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+sequenceDiagram
+ participant F1 as Follower A
+ participant C as Candidate
+ participant F2 as Follower B
+ participant F3 as Follower C
+ C->>F1: RequestVote(term)
+ F1-->>C: VoteGranted
+ C->>F2: RequestVote(term)
+ F2-->>C: VoteGranted
+ Note over C,F2: Majority reached
+ C->>F3: AppendEntries (new leader)
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+The real protocol includes log freshness checks, terms, commit index, snapshots and membership-change rules. Do not implement a production consensus protocol from this simplified sketch.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 4. Paxos
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+Paxos is a family of consensus protocols based on proposers, acceptors and learners. A proposer prepares a proposal number, obtains promises from a quorum, then proposes a value consistent with prior accepted proposals. Multi-Paxos optimizes repeated agreement with a stable leader.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+Paxos and Raft solve related consensus problems but have different protocol structures. Raft emphasizes understandability; Paxos has a long history and multiple variants.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 5. Why consensus is hard
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+The FLP result shows deterministic consensus cannot guarantee termination in a fully asynchronous system with even one crash failure. Practical systems assume partial synchrony or use randomized/time-based mechanisms to make progress when the network behaves sufficiently well.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 6. Interview questions
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+1. What is consensus? Agreement on a value/log among distributed nodes under failure assumptions.
+2. Why majority? Quorum intersection helps prevent conflicting decisions.
+3. What does Raft leader do? Orders writes and replicates log entries.
+4. Does leader election alone guarantee consistency? No; log matching, terms, commit rules and membership safety matter.
+5. What is safety vs liveness? Correctness vs progress.
+6. Can consensus always make progress during partition? No; a side without quorum cannot safely commit.
+
+## 7. Exercise and answer
+
+A 5-node Raft cluster loses two nodes. Can it accept writes? **Answer:** the remaining 3 nodes form a majority and can make progress if they can communicate and contain a valid leader. If only 2 remain, no majority; safe writes stop until quorum returns.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Raft paper](https://raft.github.io/raft.pdf)
+- [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf)
+- [Google SRE: Managing Critical State](https://sre.google/sre-book/managing-critical-state/)
