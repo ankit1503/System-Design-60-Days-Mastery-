@@ -77,3 +77,84 @@ Three backends have capacities 1x, 2x and 3x. How would weighted round robin dis
 - [ ] I can compare L4 and L7.
 - [ ] I can select a balancing algorithm based on workload.
 - [ ] I can explain health checks, draining and service discovery.
+
+
+---
+
+## Advanced chapter: load balancing and service discovery
+
+### 1. Where load balancers fit
+
+~~~mermaid
+flowchart LR
+  C["Clients"] --> DNS["DNS"]
+  DNS --> LB["Regional load balancer"]
+  LB --> A["Service instance A"]
+  LB --> B["Service instance B"]
+  LB --> C2["Service instance C"]
+  A --> DB["Shared data layer"]
+  B --> DB
+  C2 --> DB
+~~~
+
+DNS can direct clients to a region or edge. A load balancer distributes connections or requests among healthy instances within a region. Application-level service discovery helps services find current endpoints as instances scale or move.
+
+### 2. L4 versus L7 balancing
+
+- **Layer 4:** Makes decisions using transport/network information such as IP and port. It can forward TCP/UDP flows without understanding HTTP paths.
+- **Layer 7:** Understands application protocols such as HTTP and can route by hostname, path, headers, cookies, or request attributes.
+
+L7 gives richer routing and observability but requires protocol parsing and more application awareness. L4 can be simpler and efficient for raw TCP or non-HTTP traffic.
+
+### 3. Algorithms and trade-offs
+
+| Algorithm | Behavior | Good fit | Risk |
+|---|---|---|---|
+| Round robin | Rotate across instances | Similar request cost | Ignores current load |
+| Weighted round robin | More traffic to larger instances | Heterogeneous capacity | Weights become stale |
+| Least connections | Prefer fewer active connections | Variable connection duration | Connection count may not equal work |
+| Least requests | Prefer fewer in-flight requests | Uneven request duration | Requires request-level visibility |
+| Consistent hashing | Map key to stable subset | Cache affinity / partition routing | Hot keys and skew |
+| Random two choices | Pick two, choose less loaded | Large fleets | Needs reliable load signal |
+
+A load balancer cannot make a slow downstream dependency fast. It may distribute overload more evenly, but capacity and backpressure still matter.
+
+### 4. Health checks and draining
+
+~~~mermaid
+stateDiagram-v2
+  [*] --> Starting
+  Starting --> Healthy: readiness passes
+  Healthy --> Unhealthy: health check fails
+  Unhealthy --> Healthy: recovery passes
+  Healthy --> Draining: deployment / scale-in
+  Draining --> Stopped: active work completes
+~~~
+
+Liveness asks whether a process should be restarted. Readiness asks whether it should receive traffic. A dependency failure should not always make every instance fail liveness; that can cause restart storms.
+
+During deployment, stop routing new work to an instance, allow in-flight requests to finish within a deadline, then terminate it. Long-lived connections need an explicit drain/reconnect policy.
+
+### 5. Service discovery
+
+Common patterns:
+- Client-side discovery: clients query a registry and choose an instance.
+- Server-side discovery: clients call a stable load-balancer endpoint, which chooses an instance.
+- DNS-based discovery: services resolve names that map to changing endpoint sets.
+- Platform-native discovery: orchestration systems expose stable service names.
+
+Discovery data is eventually updated. Clients need connection timeouts, retry policies, and handling for stale endpoints. A service registry is itself a critical dependency and needs availability planning.
+
+### 6. Capacity and overload
+
+Track request rate, concurrency, queue depth, CPU, memory, connection count, latency percentiles, and downstream saturation. Avoid routing all traffic to instances that are technically alive but unable to make progress.
+
+Use admission control and load shedding. Return a controlled 503 or 429 rather than allowing queues to grow without bound.
+
+### 7. Interview questions and solved exercise
+
+**Why can least-connections be misleading?** Connections may have very different costs; one idle WebSocket and one CPU-heavy request both count as one connection. Use request concurrency or workload-aware signals when possible.
+
+**What is connection draining?** Stop sending new work to an instance while allowing existing work to complete or reconnect cleanly before shutdown.
+
+**Design rolling deployment:** Mark new instance ready only after warmup; add it to pool; drain old instance; wait for in-flight work within a deadline; terminate; monitor error and latency during rollout; rollback if thresholds are breached.
