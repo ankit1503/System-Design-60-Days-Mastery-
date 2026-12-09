@@ -1,25 +1,16 @@
 # System Design — 60 Days Mastery
 
-A practical, code-first 60-day system design programme for software engineering interviews.
+A practical system design curriculum from fundamentals to senior-level interviews.
 
-## Start here
-- [60-Day Roadmap](SYSTEM-DESIGN-60-DAYS/README.md)
-- [Day 01 — System Design from First Principles](SYSTEM-DESIGN-60-DAYS/Day-01/Notes.md)
-- [Core Concepts Reference](SYSTEM-DESIGN-60-DAYS/CORE-CONCEPTS.md)
-- [Interview Framework](SYSTEM-DESIGN-60-DAYS/INTERVIEW-FRAMEWORK.md)
-- [Case Study Catalogue](SYSTEM-DESIGN-60-DAYS/CASE-STUDIES.md)
-- [References and Study Order](SYSTEM-DESIGN-60-DAYS/REFERENCES.md)
+- [60-day roadmap](SYSTEM-DESIGN-60-DAYS/README.md)
+- [Complete Day 01–60 lesson guide](SYSTEM-DESIGN-60-DAYS/COMPLETE-60-DAY-CURRICULUM.md)
+- [Day 01 detailed notes](SYSTEM-DESIGN-60-DAYS/Day-01/Notes.md)
+- [Interview follow-up bank](SYSTEM-DESIGN-60-DAYS/FOLLOW-UP-QUESTION-BANK.md)
+- [Practical projects](SYSTEM-DESIGN-60-DAYS/PRACTICAL-PROJECTS.md)
+- [Diagrams and charts](SYSTEM-DESIGN-60-DAYS/DIAGRAMS-AND-CHARTS.md)
+- [Core concepts](SYSTEM-DESIGN-60-DAYS/CORE-CONCEPTS.md)
+- [Interview framework](SYSTEM-DESIGN-60-DAYS/INTERVIEW-FRAMEWORK.md)
+- [Case studies](SYSTEM-DESIGN-60-DAYS/CASE-STUDIES.md)
+- [References](SYSTEM-DESIGN-60-DAYS/REFERENCES.md)
 
-## Learning approach
-Spend 2–3 hours daily: understand concepts in plain language, draw architecture and sequence diagrams, implement runnable code, test failure cases, answer interview questions and complete assignments. The roadmap lists all 60 days; lessons will be expanded progressively with code, diagrams, exercises and solutions.
-
-## Repository structure
-```
-SYSTEM-DESIGN-60-DAYS/
-  README.md
-  CORE-CONCEPTS.md
-  CASE-STUDIES.md
-  INTERVIEW-FRAMEWORK.md
-  REFERENCES.md
-  Day-01/Notes.md
-```
+Study method: understand simply, draw the flow, estimate with units, implement a small version, test failure cases and explain trade-offs aloud.
