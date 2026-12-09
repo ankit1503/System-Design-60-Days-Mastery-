@@ -1,59 +1,70 @@
-# Day 12 — NoSQL data models and choosing storage
+# Day 12 — SQL vs NoSQL and Data Modeling
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Understand the storage model, reason from access patterns, calculate the relevant trade-offs and explain the design in an interview.
 
-### Day 12 — NoSQL data models and choosing storage
+## 1. Start from access patterns
 
-**Why it matters.** NoSQL data models and choosing storage is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A database is not chosen because a technology is popular. First list the operations the application must perform, their read/write volume, consistency needs, data size, retention and relationships. Then choose a data model that makes those operations correct and affordable.
 
-**Real-world problem.** Choose storage for user sessions, flexible product attributes and relationship traversal.
+## 2. Relational databases
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+Relational databases store data in tables with rows and columns. Primary keys identify rows; foreign keys represent relationships; constraints protect invariants. SQL supports joins, transactions, aggregations and a declarative query language.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
-
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
-
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+Example schema:
+```sql
+CREATE TABLE customers (
+  customer_id BIGINT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE
+);
+CREATE TABLE orders (
+  order_id BIGINT PRIMARY KEY,
+  customer_id BIGINT NOT NULL REFERENCES customers(customer_id),
+  status TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL
+);
+CREATE INDEX orders_customer_created
+  ON orders(customer_id, created_at DESC);
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Use relational storage when constraints, transactions, joins and structured relationships matter. Normalization reduces duplicated facts and update anomalies. Denormalization may improve read performance but requires a strategy for keeping duplicated data consistent.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 3. NoSQL data models
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+- **Key-value:** lookup by key; useful for sessions, cache and simple profiles.
+- **Document:** JSON-like documents; useful when entities are aggregate-shaped and queried by document fields.
+- **Wide-column / column-family:** partition-key-oriented rows and sparse columns; useful for large distributed workloads with known access patterns.
+- **Graph:** nodes and edges; useful for traversing relationships such as social connections or recommendations.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+NoSQL does not mean “no schema” or “automatically scalable.” Each system has a data model, query model and operational trade-offs.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 4. Modeling rules
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+1. Identify aggregate boundaries and invariants.
+2. List the top queries before designing tables/documents.
+3. Decide which data must update atomically.
+4. Choose partition keys that distribute workload and match queries.
+5. Plan for uniqueness, secondary indexes, migrations and deletion.
+6. Document where denormalized copies are updated.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 5. Example: shopping cart
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+A relational cart can use `carts` and `cart_items` tables with constraints and transactions. A document cart can store item arrays in one document if the item count is bounded and whole-cart updates are common. A key-value cart can work when the key is user ID and the application mostly loads/saves the whole cart. The right choice depends on update concurrency, query patterns and consistency requirements.
+
+## 6. Interview questions
+
+- When choose SQL? Strong relational integrity, joins, transactions and flexible queries.
+- When choose document store? Aggregate-shaped records with flexible fields and known query patterns.
+- Why normalize? Reduce duplicated facts and anomalies.
+- Why denormalize? Reduce joins/read cost when duplication is manageable.
+- Is NoSQL schema-less? No; schema may be enforced by application or database and still needs evolution.
+- What is a partition key? The value used to route related records to a partition; poor choice creates hot partitions.
+
+## 7. Exercise with answer
+
+Design storage for users, orders, product catalog and session cache. **Answer:** relational DB is a strong default for users/orders and transactional invariants; product catalog may use relational or document model depending on attribute variability/search; sessions can use a key-value store with TTL. Do not force all data into one database if access patterns differ.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
-
-Use official product documentation to verify implementation details; use books and papers for the underlying concepts.
+- [PostgreSQL documentation](https://www.postgresql.org/docs/current/)
+- [MongoDB data modeling](https://www.mongodb.com/docs/manual/data-modeling/)
+- [Apache Cassandra data modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/intro.html)
+- Martin Kleppmann, *Designing Data-Intensive Applications*, data models and storage chapters.
