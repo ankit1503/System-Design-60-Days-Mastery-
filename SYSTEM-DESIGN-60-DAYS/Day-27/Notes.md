@@ -1,57 +1,69 @@
-# Day 27 — Authentication, authorization and identity
+# Day 27 — Distributed Transactions: 2PC, Saga and the Outbox Pattern
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the distributed-systems guarantee, identify assumptions and failure cases, and defend the design in an interview.
 
-### Day 27 — Authentication, authorization and identity
+## 1. The dual-write problem
 
-**Why it matters.** Authentication, authorization and identity is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Suppose an order service commits an order row and then publishes OrderCreated to a broker. If the database commit succeeds but publishing fails, consumers never learn about the order. If the event publishes first but the DB transaction rolls back, consumers see an event for an order that does not exist.
 
-**Real-world problem.** A SaaS app supports password login, SSO, organizations and role-based access.
+This is the dual-write problem.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. Two-phase commit (2PC)
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+2PC uses a coordinator and participants:
+1. Prepare: participants promise they can commit and persist prepared state.
+2. Commit/abort: coordinator tells all participants the final decision.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+2PC can provide atomic commit across participating transactional resources but can block if coordinator failure leaves participants uncertain. It adds coordination latency and requires compatible resource managers. It is not a universal solution for arbitrary HTTP services.
+
+## 3. Saga
+
+A saga breaks a long business transaction into local transactions with compensating actions.
+
+Example checkout:
+1. Create pending order.
+2. Reserve inventory.
+3. Authorize payment.
+4. Confirm order.
+
+If payment fails, release inventory and cancel the pending order. Compensation is a new business action, not a magical rollback; some actions (email sent, external shipment) may not be perfectly reversible.
+
+Sagas can be orchestration-based (central coordinator) or choreography-based (services react to events). Orchestration is easier to visualize; choreography reduces central control but can become difficult to trace.
+
+## 4. Transactional outbox
+
+Store the business change and an event row in the same local database transaction. A separate publisher reads unsent outbox rows and publishes them. Consumers deduplicate by event ID.
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ A[Order API] --> T[One DB transaction]
+ T --> O[(Orders table)]
+ T --> X[(Outbox table)]
+ X --> P[Outbox publisher]
+ P --> B[(Message broker)]
+ B --> C[Consumers]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+The publisher may publish an event more than once if it crashes after publish but before marking the outbox row sent. Consumers still need idempotency.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 5. Inbox and deduplication
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+A consumer can store processed event IDs in an inbox table and apply its state change in the same transaction. This makes repeated delivery safe within the database boundary.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+## 6. Interview questions
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+1. Why not use one DB transaction across microservices? Independent databases and services do not share one local transaction manager; network failures and long transactions make it costly.
+2. 2PC vs Saga? Atomic distributed commit vs sequence of local transactions with compensations.
+3. Is compensation rollback? No; it is a new action that semantically counteracts a prior action where possible.
+4. What does outbox solve? Atomic persistence of business state and event intent.
+5. Does outbox eliminate duplicates? No; publisher/consumer must handle duplicates.
+6. Why idempotent consumer? At-least-once delivery and crash ambiguity create repeated events.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+## 7. Exercise and answer
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+Payment succeeds but inventory reservation fails. **Answer:** define a saga state machine, issue refund/void payment as compensation, mark order failed/pending reconciliation, and make all commands idempotent. For financial operations, use a ledger and reconciliation rather than assuming compensation always succeeds.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Microservices.io — Saga pattern](https://microservices.io/patterns/data/saga.html)
+- [Microservices.io — Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html)
+- [PostgreSQL transaction documentation](https://www.postgresql.org/docs/current/tutorial-transactions.html)
