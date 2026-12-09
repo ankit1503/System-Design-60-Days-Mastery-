@@ -1,59 +1,112 @@
-# Day 11 — Sharding and partitioning
+# Day 11 — API Gateway and Rate Limiting
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Chapter standard:** standalone textbook chapter with first-principles explanation, practical system-design context, worked examples, interview questions, exercises and primary references.
 
-### Day 11 — Sharding and partitioning
+## 1. API gateway
 
-**Why it matters.** Sharding and partitioning is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+An API gateway is a managed entry point for API traffic. Common responsibilities include routing, TLS termination, authentication integration, request validation, quotas, observability, protocol translation and response aggregation.
 
-**Real-world problem.** A growing events table no longer fits comfortably on one database node.
+A gateway should not become a dumping ground for all business logic. Domain rules belong in the owning service. The gateway is also a critical dependency, so deploy it redundantly and keep policies understandable.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. Rate limiting
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Rate limiting controls how much work a caller can submit in a period. Goals include abuse prevention, tenant fairness, cost control and protecting downstream capacity.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Define:
+- identity key: user, API key, tenant, IP or route;
+- limit: requests/bytes/jobs per unit time;
+- burst allowance;
+- scope: per instance, region or global;
+- response: reject, delay, queue or degrade;
+- policy when limiter storage is unavailable.
+
+HTTP APIs commonly return 429 Too Many Requests and may include Retry-After.
+
+## 3. Token bucket
+
+A bucket has capacity B tokens and refills at rate r tokens/second. A request costing c tokens is allowed if at least c tokens are available; otherwise it is rejected or delayed.
+
+This permits bursts up to bucket capacity while enforcing a long-run average rate.
+
+Example: B=100 tokens, r=10 tokens/s. After an empty bucket waits 5 seconds, it gains 50 tokens. A burst of 40 requests can pass, leaving 10 tokens.
+
+Pseudocode:
+```text
+elapsed = now - last_refill
+tokens = min(capacity, tokens + elapsed * refill_rate)
+if tokens >= request_cost:
+    tokens -= request_cost
+    allow
+else:
+    reject_or_wait
+last_refill = now
+```
+
+In a distributed implementation, token update must be atomic for a key. Redis Lua scripts or an atomic data-store operation can prevent concurrent requests from spending the same token.
+
+## 4. Leaky bucket
+
+The leaky bucket drains at a fixed rate. Incoming work is queued; if the queue is full, new work is rejected. It smooths bursts into a steadier output rate, but may add queueing delay.
+
+Token bucket allows bounded bursts; leaky bucket smooths output. Neither is universally better.
+
+## 5. Fixed and sliding windows
+
+- Fixed window: count requests in fixed time intervals. Simple, but callers can burst near a boundary.
+- Sliding log: record each request timestamp; accurate but memory-heavy.
+- Sliding window counter: approximate a moving window using current and previous bucket counts.
+- Token bucket: smooth long-term rate with burst allowance.
+
+## 6. Distributed rate limiting
+
+If 10 API instances each enforce 100 requests/s locally, the fleet may allow 1,000 requests/s. If the intended limit is global 100 requests/s, coordinate state or allocate local quotas from a central budget.
+
+Options:
+- centralized atomic counter/token state (stronger global control, extra latency/dependency);
+- partitioned quota leases (lower request overhead, bounded overshoot);
+- local per-instance limits (simple, but total allowance scales with instance count).
+
+Decide whether the limit must be exact or approximate and whether to fail open or closed when the limiter store is unavailable.
+
+## 7. Gateway architecture
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ C[Client] --> G[API Gateway]
+ G --> AUTH[AuthN/AuthZ]
+ G --> RL[Rate limiter]
+ G --> S1[Orders]
+ G --> S2[Catalog]
+ G --> OBS[Telemetry]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 8. Interview questions
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+1. Token bucket vs leaky bucket? Token bucket allows controlled bursts; leaky bucket smooths output at a fixed rate.
+2. Why is fixed window weak? A caller can use the end of one window and start of the next to create a near-double burst.
+3. Why can per-instance limits be wrong? Fleet-wide allowed traffic changes with instance count.
+4. Should rate limiting be at gateway or service? Gateway is useful for broad policy; services may enforce domain-specific limits close to scarce resources.
+5. What if Redis is down? Choose fail-open or fail-closed based on risk, add local fallback and protect the dependency.
+6. How limit expensive operations? Weighted token cost, concurrency limit or separate quota by operation.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 9. Assignments with worked answers
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+**A.** A token bucket capacity is 60, refill is 5 tokens/s, and it is empty. How long to refill to 40 tokens?  
+**Answer:** 40 / 5 = 8 seconds.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+**B.** Ten instances each allow 100 RPS locally. What is the theoretical aggregate?  
+**Answer:** 1,000 RPS, assuming even use. This is not a global 100 RPS limit.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+**C.** A fixed-window limit is 100 requests/minute. What boundary issue exists?  
+**Answer:** A client can send 100 just before a boundary and 100 immediately after, nearly 200 in a short interval. Sliding-window or token-bucket approaches reduce this burst.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [RFC 6585 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585)
+- [Envoy rate limit concepts](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/other_features/global_rate_limiting)
+- [Redis rate limiter patterns](https://redis.io/learn/howtos/ratelimiting)
 
-Use official product documentation to verify implementation details; use books and papers for the underlying concepts.
+## Self-check
+- [ ] I can implement token bucket logic.
+- [ ] I can compare token bucket, leaky bucket and sliding windows.
+- [ ] I can reason about local vs global quotas.
+- [ ] I can define fail-open/fail-closed behavior.
