@@ -1,9 +1,9 @@
 # System Design Textbook — 60 Standalone Chapters
 
-This repository is organized as a textbook: **one self-contained chapter per day**, each in its own folder. You do not need to read a combined day-wise guide.
+The repository is organized as **60 individual textbook chapters**. Each chapter lives in `Day-XX/Notes.md` and is intended to stand alone.
 
-## Start here
-- [Day 01 — Foundations](Day-01/Notes.md)
+## Canonical syllabus
+Read the [complete 60-day syllabus map](SYLLABUS-MAP.md) first. It maps the requested fundamentals, networking, traffic, databases, caching, messaging, distributed systems, architecture, reliability, security, specialized topics and classic interview problems into a deliberate learning sequence.
 
 ## Chapters
 - [Day 01](Day-01/Notes.md)
@@ -67,14 +67,7 @@ This repository is organized as a textbook: **one self-contained chapter per day
 - [Day 59](Day-59/Notes.md)
 - [Day 60](Day-60/Notes.md)
 
-## How to study a chapter
-1. Read the concepts and definitions before looking at the architecture.
-2. Work through the example and check every calculation and unit.
-3. Redraw the diagrams from memory; add failure paths and data ownership.
-4. Implement the exercise and run tests, including at least one failure case.
-5. Answer the interview follow-ups aloud and defend the trade-offs.
-
-## Supporting reference material
+## Supporting references
 - [Follow-up question bank](FOLLOW-UP-QUESTION-BANK.md)
 - [Practical projects](PRACTICAL-PROJECTS.md)
 - [Diagrams and charts](DIAGRAMS-AND-CHARTS.md)
@@ -83,4 +76,4 @@ This repository is organized as a textbook: **one self-contained chapter per day
 - [Case studies](CASE-STUDIES.md)
 - [References](REFERENCES.md)
 
-**Editorial standard:** chapters should be independently understandable, explain the why as well as the how, include worked examples and failure modes, and link to primary documentation for product-specific behavior. The current chapter set is the first structured textbook pass and will need deeper topic-specific expansion and executable labs to meet a full published-book standard.
+**Study loop:** read concepts → work the example → redraw diagrams → implement → test failures → answer follow-ups → defend trade-offs.
