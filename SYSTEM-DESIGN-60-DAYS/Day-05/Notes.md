@@ -199,3 +199,258 @@ Record: DNS time, connection time, TLS time, time to first byte and total transf
 - [ ] I can explain timeouts, retries and idempotency.
 
 **Key takeaway:** networks are unreliable from the application's point of view. Design every remote call with deadlines, ambiguity and partial failure in mind.
+
+
+---
+
+# Textbook expansion: from packets to production systems
+
+The earlier sections introduce the vocabulary. This expansion connects the concepts to the behavior you will observe when building and debugging real services.
+
+## 18. A complete connection lifecycle
+
+A server socket and a connected socket are different objects conceptually. The listening socket represents the service endpoint. When a client connects, the kernel creates connection state and accept() returns a connected socket for that specific client. The listening socket remains available for other clients.
+
+~~~mermaid
+flowchart TD
+  A["Server process starts"] --> B["socket()"]
+  B --> C["bind(local IP, port)"]
+  C --> D["listen()"]
+  D --> E["accept() blocks or awaits"]
+  F["Client calls connect()"] --> G["TCP handshake"]
+  G --> H["Connection enters accept queue"]
+  H --> E
+  E --> I["Connected socket returned"]
+  I --> J["Application reads/writes bytes"]
+  J --> K["Shutdown / close"]
+~~~
+
+The kernel manages connection state, retransmission, packet ordering, and receive/send buffers. The application manages the meaning of the bytes: framing, authentication, request parsing, and business operations.
+
+### Backlog and overload
+
+The listen backlog relates to pending connections that have completed or are completing the handshake but have not yet been accepted by the application. Exact queue behavior and limits are OS-specific. If the application cannot accept quickly enough, clients may see delays, resets, or connection failures. A healthy TCP handshake does not guarantee the application has capacity to process requests.
+
+## 19. What a socket actually represents
+
+A socket is not simply a port. It is a kernel-managed communication endpoint with state and buffers.
+
+For a TCP server:
+- The listening socket is bound to a local address and port.
+- Each accepted connection has its own connection state and local/remote endpoint tuple.
+- Many accepted sockets can share the same local server port.
+- The kernel buffers incoming and outgoing bytes.
+- The application must read incoming bytes and handle partial reads.
+
+This is why a server can listen on TCP port 8080 and handle thousands of clients concurrently: the local port is shared by many distinct connections, each distinguished by its peer endpoint.
+
+### Blocking and non-blocking I/O
+
+**Blocking I/O:** A read can wait until data is available, an error occurs, or the peer closes. Simple to program, but one blocked thread per connection can become expensive at high concurrency.
+
+**Non-blocking I/O:** A read returns immediately if it cannot proceed. The application uses readiness notification or asynchronous runtimes to manage many connections.
+
+**Readiness APIs:** select, poll, epoll (Linux), and kqueue (BSD/macOS) notify an event loop that a socket can likely be read or written without blocking.
+
+**Async/await:** A runtime can suspend a task while waiting for I/O and resume it when the socket becomes ready. This does not make the network operation instantaneous; it makes waiting cheaper than dedicating one operating-system thread to every socket.
+
+~~~mermaid
+flowchart LR
+  A["10,000 client sockets"] --> B["Event loop / readiness poller"]
+  B --> C["Ready socket events"]
+  C --> D["Worker tasks process available bytes"]
+  D --> E["Responses queued for write"]
+  E --> B
+~~~
+
+## 20. TCP buffers, backpressure and slow consumers
+
+TCP has send and receive buffers. If the server application produces data faster than the client can consume it, the sender's buffers can fill. If the receiver application does not read, the advertised receive window can shrink and eventually close.
+
+This creates a useful backpressure signal, but it does not solve every memory problem. An application may still queue megabytes in its own user-space buffers before passing data to TCP.
+
+A safe service should:
+- Bound per-connection queued bytes.
+- Pause reading or producing when downstream capacity is exhausted.
+- Set idle and write deadlines.
+- Disconnect clients that remain too slow for too long.
+- Avoid unbounded in-memory message queues.
+
+**Example:** A video service streams chunks to a client on a weak mobile network. If the application reads a file quickly and places all chunks into an unbounded queue, one slow client can consume large amounts of memory. Instead, use a bounded queue and only read the next chunk when the network writer has capacity.
+
+## 21. Connection pooling and keep-alive
+
+Creating a new TCP connection for every small request costs a handshake and, for HTTPS, a TLS handshake. Reusing a connection amortizes this cost.
+
+Connection pooling is common in HTTP clients and database drivers. A pool generally manages:
+- Maximum total connections.
+- Maximum idle connections.
+- Idle timeout.
+- Connection lifetime.
+- Validation of stale connections.
+- Per-host limits.
+
+A pooled connection can become stale if a server, proxy, NAT, or mobile network silently drops it. The first request after an idle period may fail. Robust clients handle this by discarding the broken connection and retrying only when the operation is safe or idempotent.
+
+Do not create unlimited connections to improve concurrency. More connections can increase server memory, file descriptor usage, TLS work, and contention.
+
+## 22. Network limits and resource exhaustion
+
+Each connection consumes resources:
+- File descriptor on the process.
+- Kernel socket state and buffers.
+- Memory in the application.
+- Potential worker/task state.
+- Load-balancer and NAT state.
+- TLS cryptographic state, if encrypted.
+
+A service can fail before CPU reaches 100%. Monitor:
+- Open file descriptors.
+- Established connections.
+- SYN backlog and accept queue pressure.
+- TIME_WAIT and CLOSE_WAIT counts.
+- Socket memory.
+- Connection creation rate.
+- Connection errors and timeouts.
+
+**CLOSE_WAIT** often means the peer sent FIN and the local application has not closed its socket yet. A large persistent count can indicate that application code is not closing connections. **TIME_WAIT** is expected after active close and has a different meaning.
+
+## 23. MTU, fragmentation and packet size
+
+MTU (Maximum Transmission Unit) is the maximum packet/frame payload supported by a link at a particular layer. Ethernet commonly uses an IP MTU of 1500 bytes, though paths and technologies vary.
+
+If a packet is too large for a link:
+- IPv4 routers may fragment packets when permitted, although fragmentation is generally undesirable.
+- IPv6 routers do not fragment packets in transit; the sender is expected to adapt using Path MTU Discovery.
+- Tunnels and VPNs add headers and can reduce effective MTU.
+
+A classic production symptom is that small requests work but large uploads or TLS handshakes stall. This can indicate a path MTU or blocked ICMP problem. Avoid randomly lowering MTU as a first response; measure and confirm the path behavior.
+
+## 24. NAT and ephemeral port exhaustion
+
+A client opening many outbound connections uses ephemeral source ports. NAT devices maintain mappings between private and public address/port tuples. Very high connection churn can exhaust available port mappings or create large connection-tracking tables.
+
+Typical causes:
+- Creating a fresh connection per request.
+- Retrying aggressively during an outage.
+- Too many short-lived connections to one destination.
+- Leaked connections that are never closed.
+
+Mitigations include connection pooling, bounded concurrency, keep-alive, retry budgets, exponential backoff with jitter, and sensible idle timeouts.
+
+## 25. A safer length-prefixed protocol
+
+A binary protocol might define:
+- First 4 bytes: unsigned big-endian payload length.
+- Next N bytes: UTF-8 JSON payload.
+- Maximum payload: 1 MiB.
+
+The receiver must validate the length **before** allocating the payload buffer.
+
+~~~python
+import json
+import struct
+
+MAX_FRAME = 1024 * 1024
+
+def recv_frame(sock):
+    header = recv_exact(sock, 4)
+    (length,) = struct.unpack("!I", header)
+
+    if length > MAX_FRAME:
+        raise ValueError("frame exceeds maximum allowed size")
+
+    payload = recv_exact(sock, length)
+    return json.loads(payload.decode("utf-8"))
+
+def send_frame(sock, value):
+    payload = json.dumps(value, separators=(",", ":")).encode("utf-8")
+    if len(payload) > MAX_FRAME:
+        raise ValueError("frame exceeds maximum allowed size")
+
+    sock.sendall(struct.pack("!I", len(payload)) + payload)
+~~~
+
+This is still a teaching example. Production code should also validate the decoded schema, enforce timeouts, handle malformed JSON, authenticate peers, and decide how protocol errors close the connection.
+
+## 26. Failure diagnosis: a layered decision tree
+
+~~~mermaid
+flowchart TD
+  A["Request fails"] --> B{"Hostname resolves?"}
+  B -->|No| C["Check resolver, records, TTL, split DNS"]
+  B -->|Yes| D{"Can transport connect?"}
+  D -->|No| E["Check route, firewall, listener, port, backlog"]
+  D -->|Yes| F{"TLS succeeds?"}
+  F -->|No| G["Check certificate, hostname, trust, protocol"]
+  F -->|Yes| H{"Application responds?"}
+  H -->|No| I["Check HTTP status, proxy, server logs, dependencies"]
+  H -->|Yes| J["Measure latency, payload, retries and saturation"]
+~~~
+
+This sequence prevents a common debugging mistake: investigating database code when the client cannot resolve the hostname, or investigating DNS when the service is returning HTTP 500.
+
+## 27. Practical experiments
+
+Run these experiments on a machine you control:
+
+1. Start the sample server and connect from the same machine using loopback.
+2. Bind the server to 0.0.0.0 and connect from another machine on the same trusted LAN. Do not expose an unauthenticated test server to the public Internet.
+3. Stop the server and compare connection-refused behavior with a firewall rule that silently drops traffic.
+4. Send a payload larger than the server's first recv buffer and observe why one read is not a complete-message guarantee.
+5. Add a client timeout and make the server delay its response.
+6. Open several connections and inspect them with ss -tan.
+7. Keep a client connected but stop reading server output; observe how backpressure eventually affects the sender.
+8. Compare one-request-per-connection with connection reuse in an HTTP client.
+
+Record the observed result, OS, command, and interpretation. Networking behavior can vary by OS and firewall configuration.
+
+## 28. Extended interview questions
+
+**Q9. Why can many clients connect to one server port?**  
+A listening TCP socket accepts new connections. Each established connection has a distinct five-tuple, so the kernel can demultiplex traffic to the correct connected socket even though all connections share the same local port.
+
+**Q10. What is the difference between CLOSE_WAIT and TIME_WAIT?**  
+CLOSE_WAIT means the remote peer has closed its sending direction and the local application has not completed its close. TIME_WAIT is retained by the active closer after the close exchange to handle delayed packets. A large CLOSE_WAIT population often points to an application lifecycle bug; TIME_WAIT can be normal under connection churn.
+
+**Q11. Why is connection pooling useful?**  
+It reduces handshake overhead, TLS negotiation cost, connection churn, and load on servers and NAT devices. Pools must still handle stale connections, limits, and idle timeouts.
+
+**Q12. Why can a service have low CPU but still reject connections?**  
+It may be limited by file descriptors, memory, socket buffers, connection tracking, accept backlog, worker limits, or a dependency rather than CPU.
+
+**Q13. Why can small requests work while large requests hang?**  
+Possible causes include MTU/PMTU issues, buffering, proxy body limits, application timeouts, memory pressure, and flow-control behavior. Test the path and inspect each layer.
+
+**Q14. What is backpressure?**  
+A mechanism by which a slower downstream consumer causes an upstream producer to slow down or stop producing, preventing unbounded buffering and memory growth.
+
+## 29. Additional assignments with worked answers
+
+### Assignment 5 — Estimate connection state
+
+**Question:** A service receives 2,000 new TCP connections per second. Why might connection reuse matter even if average request processing is fast?
+
+**Worked answer:** Every new connection requires kernel state, handshake packets, socket lifecycle work, and possibly TLS negotiation. At 2,000 connections per second, connection churn can create substantial CPU, memory, file descriptor, NAT, and TIME_WAIT pressure. Reusing connections reduces setup overhead and resource churn. The correct pool size still depends on concurrency, request duration, server limits, and load-balancer behavior.
+
+### Assignment 6 — Diagnose a growing CLOSE_WAIT count
+
+**Question:** A service has thousands of CLOSE_WAIT sockets.
+
+**Worked answer:** The peer has sent FIN, but the local application has not closed its socket. Inspect code paths after EOF, exceptions, cancellation, and request completion. Ensure sockets are closed in finally/context-manager paths. Do not attempt to solve this by changing TIME_WAIT settings; these are different states.
+
+### Assignment 7 — Design a bounded message writer
+
+**Question:** A chat gateway sends messages to mobile clients. Some clients are slow. What should happen when a client's outgoing queue is full?
+
+**Worked answer:** The queue must have a strict byte/message limit. The service can pause upstream consumption, drop replaceable ephemeral updates, persist durable messages for later delivery, or disconnect the slow client and allow reconnection. The correct policy depends on whether a message is durable or ephemeral. Never allow an unbounded queue per connection.
+
+### Assignment 8 — Explain why a TCP ACK is not a payment receipt
+
+**Worked answer:** The ACK is generated by the transport stack when bytes are received. The application may not yet have parsed the request, committed a transaction, or contacted the payment provider. The client needs an application response and a durable operation identifier; for safe retry, it needs idempotency and reconciliation.
+
+## 30. Final mastery checklist
+
+You should be able to draw the packet path without notes, explain encapsulation, distinguish MAC/IP/port, explain ARP versus DNS, draw the TCP handshake and close, explain flow control versus congestion control, describe UDP's trade-offs, write a socket server that handles partial reads, explain why framing is needed, and diagnose DNS/connect/TLS/application failures as separate stages.
+
+If any one of these is unclear, revisit that section and perform the lab. Memorizing definitions is not enough; you should be able to predict what the operating system and application will do when a packet is delayed, a peer disconnects, or a consumer becomes slow.
