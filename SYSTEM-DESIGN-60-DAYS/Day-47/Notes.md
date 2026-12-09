@@ -1,57 +1,50 @@
-# Day 47 — Photo sharing and image processing
+# Day 47 — Classic Design: News Feed and Twitter Timeline
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Translate product requirements into APIs, data models, architecture, capacity estimates, failure handling and trade-offs.
 
-### Day 47 — Photo sharing and image processing
+## 1. Requirements
 
-**Why it matters.** Photo sharing and image processing is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Users publish posts, follow accounts, view a personalized feed, paginate, like/comment and receive moderation/deletion updates. Clarify ranking, freshness, privacy, follower scale and feed latency.
 
-**Real-world problem.** Generate optimized thumbnails and variants after a photo upload.
+## 2. Core data
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+Users, follows, posts, media metadata, feed entries and engagement events. Follow graph is a high-read relationship store; posts are durable source data; feed entries are derived and rebuildable.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+## 3. Fanout strategy
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+Fanout-on-write pushes post IDs into followers' feed stores; fast reads but expensive writes for celebrities. Fanout-on-read fetches posts from followed accounts at request time; cheap writes but expensive reads. Hybrid handles normal users via push and high-fanout accounts via pull.
+
+## 4. Architecture
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ P[Post API] --> DB[(Post DB)]
+ P --> E[(Event stream)]
+ E --> F[Fanout workers]
+ F --> FEED[(Feed store)]
+ U[Feed API] --> FEED
+ U --> R[Ranker]
+ R --> C[Client]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Media bytes belong in object storage/CDN. Ranking can use cached features and asynchronous precomputation. Authorization/moderation must be enforced at read time even if feed entries are precomputed.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 5. Pagination and consistency
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+Use cursor pagination with stable ordering (score/time plus unique ID). Feed is usually eventually consistent; define freshness target. Deletions and unfollows must invalidate or filter stale entries.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+## 6. Interview follow-ups
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+- Celebrity with 50M followers? Pull or hybrid fanout; do not synchronously push to all.
+- Feed ranking? Candidate generation, feature retrieval, ranker and filtering.
+- How avoid duplicate feed entries? Stable post ID and idempotent fanout.
+- How support backfill? Replay events into derived feed store.
+- What is source of truth? Post/follow data; feed cache is derived.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+## Exercise and answer
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+A user follows 5,000 accounts and opens feed. **Answer:** precomputed feed for read latency, cursor pagination and ranking; celebrity posts merged at read time; cache first page and use async fanout with dedupe.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
+- [Twitter engineering: scaling timelines](https://blog.twitter.com/engineering/en_us/topics/infrastructure/2017/scaling-the-twitter-timelines)
 - [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
