@@ -1,413 +1,247 @@
-# Day 02 — Performance Fundamentals: Latency, Throughput, Concurrency and Tail Behavior
+# Day 02 — Scalability: Vertical Scaling, Horizontal Scaling and Stateless Services
 
-> **Chapter objective:** By the end of this chapter, you should be able to measure a service, explain why it becomes slow under load, estimate concurrency, interpret latency percentiles, find a bottleneck, and defend a performance design in a system-design interview.
+**Learning outcome:** Explain what scalability means, distinguish vertical and horizontal scaling, identify bottlenecks, design stateless application instances, and understand where state belongs.
 
-## 1. The problem performance engineering solves
+## 1. What does scalability mean?
 
-Imagine a food-delivery app. One user taps **Place order** and sees a response in 120 ms. That sounds fast. Now imagine 30,000 users do the same thing during a sale. The API begins responding in 2 seconds, then 8 seconds, and eventually requests time out.
+A system is scalable when it can handle a larger workload by adding resources or changing its design while continuing to meet its performance, reliability and cost goals.
 
-The code may not have changed. The workload changed.
+Imagine a small online store. At first, one server handles login, product browsing, cart and checkout. This is simple and may be the right design for the first version. When traffic grows, the same server may run out of CPU, memory, database connections or network capacity. The goal is not to add servers blindly. First identify which resource is limiting the workload.
 
-Performance engineering is the discipline of understanding how a system behaves as work arrives, how much work it can complete, how long users wait, and where resources become saturated. It is not simply “make the code faster.” It includes:
-- defining what a user considers fast;
-- measuring the complete request, not just one function;
-- separating time spent doing work from time spent waiting;
-- understanding load, concurrency and resource limits;
-- finding the bottleneck using evidence;
-- choosing improvements that fit the workload and the product's latency target.
+Scalability is not the same as speed. A system can be fast at 100 users but fail at 100,000. A scalable design preserves acceptable latency and correctness as demand grows.
 
-A system can have high throughput but poor latency. It can have low average latency but terrible p99 latency. It can have many threads but low throughput because those threads are waiting on a database. These are different problems and need different fixes.
+### Three dimensions of scalability
 
-## 2. Vocabulary: do not mix these measurements
+- **Load scalability:** more requests, users, events, data or background jobs.
+- **Size scalability:** larger datasets, tenants, files or indexes.
+- **Geographic scalability:** users and services distributed across regions with latency and data-locality constraints.
 
-### 2.1 Latency / response time
+Always state what is growing. “We need to scale” is incomplete until you know whether reads, writes, storage, connections, CPU work, memory or geographic reach is increasing.
 
-**Latency** is the time between an operation being initiated and its result being observed. For a user-facing HTTP request, response time is commonly measured from the client sending the request until the client receives the response.
+## 2. Vertical scaling (scale up)
 
-Example: the client sends a request at 10:00:00.000 and receives the response at 10:00:00.180. End-to-end response time is 180 ms.
+Vertical scaling means giving one machine more resources: more CPU cores, RAM, faster storage or network bandwidth.
 
-Be precise about the measurement boundary:
-- client-observed latency includes network travel and client-side effects;
-- server latency may begin after the request reaches the server;
-- database query duration covers only the database operation;
-- a function's execution time excludes time waiting in upstream queues.
+Example: a database server moves from 8 CPU cores and 32 GB RAM to 32 cores and 256 GB RAM.
 
-Do not compare measurements with different boundaries as if they were equivalent.
+**Advantages**
+- Simple architecture: fewer machines and fewer network hops.
+- Easier transactions and local coordination.
+- Fewer distributed failure modes.
+- Often a good first step for a small system.
 
-### 2.2 Service time versus waiting time
+**Disadvantages**
+- Hardware has an upper limit.
+- Large machines can be expensive and have long provisioning times.
+- One machine can remain a single point of failure.
+- A larger machine does not automatically solve a poor query, lock contention or bad data model.
 
-A request's total time can be decomposed:
+Vertical scaling is often sensible before introducing distributed complexity. A single well-tuned relational database can support substantial workloads.
 
-`Response time = Queueing time + Service time + Network/other overhead`
+## 3. Horizontal scaling (scale out)
 
-- **Queueing time:** time waiting for a worker, connection, CPU slot, lock, database connection or downstream service.
-- **Service time:** time actively spent processing the request at the measured component.
-- **Network/other overhead:** serialization, TLS, network transit, scheduling and client processing, depending on the measurement boundary.
+Horizontal scaling means adding more machines or instances and distributing work among them.
 
-Example: a request spends 3 ms waiting for a worker, 12 ms executing application code, 45 ms waiting for a database response and 5 ms serializing the result. The observed server time is about 65 ms. Optimizing 12 ms of application code by 50% saves only 6 ms. If the database wait is caused by a missing index, that is likely the more valuable investigation.
+Example: instead of one application server handling 2,000 requests/s, run four application instances behind a load balancer, each handling approximately 500 requests/s under the same workload.
 
-### 2.3 Throughput
+`Approximate capacity = instance count × sustainable capacity per instance`
 
-**Throughput** is the amount of completed work per unit of time.
+This is only an estimate. Shared dependencies—database, cache, queue, network or a third-party API—may become the next bottleneck. Four web servers do not provide four times the end-to-end capacity if all requests overload one database.
 
-For web APIs, it is often measured in requests per second (RPS) or queries per second (QPS). For other workloads, use messages/second, transactions/second, bytes/second, images/second or jobs/minute.
+**Advantages**
+- Capacity can grow incrementally.
+- Can improve availability when instances are spread across failure domains.
+- Allows rolling deployments and elastic capacity.
+- Commodity instances may be cheaper than one very large server.
 
-Do not confuse:
-- **offered load / arrival rate:** how quickly clients send work;
-- **completed throughput:** how quickly the system successfully completes work;
-- **error rate:** how much offered work fails;
-- **goodput:** useful successful work, excluding retries, duplicates or protocol overhead.
+**Disadvantages**
+- Requires routing and service discovery.
+- Network calls and partial failures become normal.
+- State coordination, consistency and data partitioning become harder.
+- Debugging and operations require better telemetry.
 
-If clients offer 5,000 requests/s but the service completes 3,000 successful requests/s and rejects 2,000, the completed successful throughput is 3,000/s. Reporting only incoming RPS would hide the overload.
+## 4. Stateless services: the foundation of easy horizontal scaling
 
-### 2.4 Concurrency
+A service instance is stateless when it does not need to retain client-specific session state locally between requests in order to process the next request.
 
-**Concurrency** is the number of operations that are in progress at the same time.
+Suppose a user logs in on server A. If the session exists only in server A's process memory, the next request may be routed to server B, which does not know that the user is logged in. This creates a sticky-session dependency.
 
-A request can be concurrent with another request while waiting on I/O, even if it is not actively using the CPU. Concurrency is not the same as CPU parallelism:
-- concurrency: multiple tasks are in progress during overlapping time intervals;
-- parallelism: multiple tasks are executing at the same instant on different execution resources.
+A common scalable design stores session state in a shared system:
+- signed, short-lived access token for suitable identity claims;
+- shared session store such as Redis or a database;
+- durable database for business data;
+- object storage for uploaded files.
 
-A service with 100 concurrent requests may have 4 CPU cores and many requests waiting on network or database I/O.
+Now any healthy application instance can handle the next request.
 
-### 2.5 Utilization and saturation
+**Important:** stateless does not mean “the whole system has no state.” It means application instances do not own irreplaceable per-user state in local memory. The system still has state in databases, caches, queues and object stores.
 
-**Utilization** is the fraction of a resource's capacity currently in use. CPU utilization is one example, but also measure database connection pools, worker pools, disk I/O, network bandwidth, queue slots and memory.
+### Architecture comparison
 
-**Saturation** means demand exceeds the immediately available capacity and work starts waiting, queueing or being rejected. A CPU at 70% can coexist with a saturated database connection pool. Always measure the resource relevant to the request path.
+```mermaid
+flowchart TB
+ subgraph Before["Sticky local session"]
+  U[User] --> LB1[Load balancer]
+  LB1 --> A1[App A: session in RAM]
+  LB1 --> B1[App B: no session]
+ end
+ subgraph After["Shared session / token"]
+  U2[User] --> LB2[Load balancer]
+  LB2 --> A2[App A]
+  LB2 --> B2[App B]
+  A2 --> S[(Shared session store)]
+  B2 --> S
+ end
+```
 
-## 3. The three measurements are connected: Little's Law
+With shared session storage, either instance can validate the session. With signed tokens, an instance can validate the token signature and claims without fetching a session on every request, but revocation and token lifetime need careful design.
 
-Little's Law is one of the most useful relationships in performance and capacity planning:
+## 5. Scale the complete request path
 
-`L = λ × W`
-
-Where:
-- `L` = average number of items in the system (in-flight requests, including waiting and processing);
-- `λ` = average arrival/completion rate for a stable system (requests per second);
-- `W` = average time each item spends in the system (seconds).
-
-In a stable system, long-run arrival and completion rates match. If work arrives faster than it can be completed for a sustained period, the queue grows and the system is not in a stable steady state.
-
-### Worked example 1: estimate concurrency
-
-A service completes 800 requests per second. The average end-to-end response time is 150 ms.
-
-1. Convert milliseconds to seconds: 150 ms = 0.150 s.
-2. Apply Little's Law: L = 800 requests/s × 0.150 s.
-3. L = 120 requests.
-
-So the system has about 120 requests in flight on average across the measured boundary.
-
-This does **not** mean you need exactly 120 threads. Some requests wait on I/O, some use CPU, and the runtime may use asynchronous I/O. It tells you the average in-flight population, not the implementation's thread count.
-
-### Worked example 2: latency rises, concurrency rises
-
-Suppose the completed rate stays near 800 requests/s, but average response time increases from 150 ms to 600 ms.
-
-- Before: L = 800 × 0.15 = 120 in-flight requests.
-- After: L = 800 × 0.60 = 480 in-flight requests.
-
-Four times as many requests are now occupying resources. Even though throughput did not increase, the service may need four times as many open request contexts, connections or memory buffers. This is why slow dependencies can exhaust resources.
-
-### Important assumptions and correct use
-
-Little's Law is a long-run relationship for a stable system. Use consistent boundaries and units. Do not multiply an arrival rate measured at the API gateway by a latency measured only inside a database and call the result total API concurrency. The population, rate and time must refer to the same system boundary.
-
-For deeper treatment, see the performance concepts reading from the University of Washington and the queueing-theory chapter linked in [References](../REFERENCES.md).
-
-## 4. Latency percentiles: why averages are not enough
-
-Imagine 100 requests:
-- 50 complete in 40 ms;
-- 45 complete in 100 ms;
-- 4 complete in 300 ms;
-- 1 completes in 3,000 ms.
-
-The mean is pulled upward by the slow request. The median (p50) describes the middle observation, but it does not tell you how bad the slow tail is.
-
-Common percentiles:
-- **p50:** half of requests are at or below this latency;
-- **p90:** 90% are at or below this latency;
-- **p95:** 95% are at or below this latency;
-- **p99:** 99% are at or below this latency;
-- **p99.9:** 99.9% are at or below this latency.
-
-A p99 of 500 ms means approximately 99% of measured requests finished within 500 ms and 1% took longer, for the chosen measurement window and population. It does not mean every request takes 500 ms.
-
-Example service objective:
-- p50 below 80 ms;
-- p95 below 180 ms;
-- p99 below 350 ms.
-
-Averages can look healthy while a meaningful subset of users experiences timeouts. Tail latency matters especially when one user request depends on many downstream operations. Dean and Barroso's paper *The Tail at Scale* explains why rare slow components become important as systems and fan-outs grow.
-
-### A simple percentile chart to reason about
-
-| Percentile | Example latency | Interpretation |
-|---|---:|---|
-| p50 | 40 ms | Typical middle request |
-| p90 | 100 ms | 9 in 10 requests finish by here |
-| p95 | 180 ms | 19 in 20 finish by here |
-| p99 | 500 ms | 99 in 100 finish by here |
-| p99.9 | 1,400 ms | 999 in 1,000 finish by here |
-
-These values are illustrative, not a universal target. Choose targets from user experience and product needs.
-
-### Why tail latency amplifies in fan-out systems
-
-Suppose an API waits for 20 independent downstream services and must wait for all of them. Even if each dependency is usually fast, the chance that at least one is slow increases with the number of dependencies.
-
-If each dependency has a 1% chance of exceeding a threshold and the events are independent, the chance that at least one of 20 is slow is:
-
-`1 - (1 - 0.01)^20 ≈ 18.2%`
-
-This simplified calculation illustrates why fan-out increases exposure to tail latency. Real dependencies are often correlated, so measure actual traces rather than relying on independence assumptions.
-
-## 5. Queueing and why systems slow near capacity
-
-Think of a supermarket checkout:
-- customers arrive at some rate;
-- cashiers serve customers at some rate;
-- if arrivals briefly exceed service capacity, a line forms;
-- if arrivals exceed capacity for a long time, the line grows without bound unless customers leave or the store adds capacity.
-
-The same thing happens in software:
-- requests wait for worker threads;
-- jobs wait for queue consumers;
-- queries wait for database connections;
-- tasks wait for CPU;
-- writes wait for disk flushes or locks.
-
-### Utilization example
-
-Suppose a worker pool can process 1,000 requests/s at full sustainable service capacity. Incoming traffic is 700 requests/s. Approximate utilization is 70% if service demand is evenly distributed and the capacity model is valid.
-
-At 950 requests/s, utilization is about 95%. A small traffic burst or a few slow requests can create a queue. At 1,100 requests/s, the arrival rate exceeds the stated service capacity by 100/s, so backlog grows by roughly 100 requests every second while the overload continues.
-
-A queue delays the moment of rejection; it does not create more processing capacity.
-
-### What to monitor
-
-- offered RPS and successful completed RPS;
-- queue depth and oldest-message age;
-- worker-pool busy count and available count;
-- database connection-pool wait time;
-- CPU, memory, disk and network saturation;
-- request latency percentiles and timeout rate;
-- retry rate and downstream error rate.
-
-A growing queue with flat throughput is a strong sign that work is arriving faster than it is being drained.
-
-## 6. The request path: where does latency come from?
-
-A single HTTP request may travel through multiple components:
+A typical web application contains multiple capacity boundaries:
 
 ```mermaid
 flowchart LR
-  C[Client] --> N[Network / TLS]
-  N --> G[Gateway]
-  G --> A[Application]
-  A --> R[Redis / Cache]
-  R -->|miss| D[(Database)]
-  D --> A
-  A --> X[External dependency]
-  X --> A
-  A --> C
+ C[Clients] --> LB[Load balancer]
+ LB --> A1[App instance 1]
+ LB --> A2[App instance 2]
+ LB --> A3[App instance 3]
+ A1 --> R[(Cache)]
+ A2 --> R
+ A3 --> R
+ R --> D[(Database)]
+ A1 --> Q[(Queue)]
+ A2 --> Q
+ A3 --> Q
+ Q --> W[Workers]
+ A1 --> O[(Object storage)]
 ```
 
-Each network hop and queue can add latency. A cache hit may be fast, while a cache miss reads the database. A database may be fast in isolation but slow when waiting for a connection. An external dependency may be slow only in one region.
+Adding application instances can increase request handling capacity, but it can also multiply pressure on the database. If each instance opens 100 database connections, 20 instances could attempt 2,000 connections. The database may become less stable, not more scalable.
 
-Use distributed tracing to inspect a representative slow request. Ask:
-1. Which span consumed the most wall-clock time?
-2. Was that time active work or waiting?
-3. Did the request retry?
-4. Was the dependency slow for all requests or only one key/tenant/region?
-5. Did the slow request hold scarce resources while waiting?
+Scale each layer according to its workload:
+- application tier: CPU, memory, request concurrency;
+- database: query efficiency, IOPS, connections, write throughput;
+- cache: hit ratio, memory, network and hot keys;
+- queue: backlog, oldest message age and consumer throughput;
+- workers: CPU/GPU, concurrency, downstream limits;
+- object storage/CDN: bytes, request rate and egress.
 
-Do not optimize a component simply because it is easy to change. Optimize the component that contributes materially to the user-visible delay.
+## 6. Scaling is limited by bottlenecks
 
-## 7. A practical performance measurement lab
+Amdahl's Law gives intuition for why optimizing only part of a workload has a limit. If fraction P of a workload can be sped up by factor S, total speedup is:
 
-The following script measures elapsed time for repeated local operations and reports percentiles. It is intentionally small so you can understand every line. It is not a production load-testing tool.
+`Speedup = 1 / ((1 - P) + P/S)`
 
-```python
-import statistics
-import time
+Example: 80% of a request's time is spent in a database operation and 20% elsewhere. If the database work becomes 4× faster:
 
-def percentile(values, p):
-    """Nearest-rank percentile. p is between 0 and 100."""
-    ordered = sorted(values)
-    if not ordered:
-        raise ValueError("values cannot be empty")
-    index = max(0, min(len(ordered) - 1,
-                       int((p / 100) * len(ordered) + 0.999999) - 1))
-    return ordered[index]
+`Speedup = 1 / (0.20 + 0.80/4) = 1 / 0.40 = 2.5×`
 
-def operation():
-    # Replace this with a real local operation:
-    # a function call, SQL query, serialization, etc.
-    total = sum(range(1000))
-    return total
+Even a 4× improvement to one part produces only 2.5× overall speedup under these assumptions. If the bottleneck moves to another component, measure again.
 
-samples_ms = []
-for _ in range(10_000):
-    start = time.perf_counter()
-    operation()
-    elapsed_ms = (time.perf_counter() - start) * 1000
-    samples_ms.append(elapsed_ms)
+## 7. Capacity calculation: adding instances
 
-print("mean:", round(statistics.mean(samples_ms), 3), "ms")
-for p in (50, 90, 95, 99, 99.9):
-    print(f"p{p}: {percentile(samples_ms, p):.3f} ms")
-```
+Assume a stateless API instance sustains 400 requests/s while meeting its p95 latency target. Peak demand is 2,400 requests/s. We want 30% spare capacity for bursts and one instance failure.
 
-### Lab tasks
+Required capacity:
 
-1. Replace `operation()` with a database query against a local test database.
-2. Run with a warm cache and then a cold cache.
-3. Add an artificial 20 ms delay to 1% of operations. Observe what happens to p99 and p99.9.
-4. Run two versions: one serial loop and one concurrent workload. Record throughput and percentiles.
-5. Repeat each run at least three times and record machine, runtime, data size and command. Avoid comparing results from different environments as if they were controlled experiments.
+`Target = 2,400 × 1.30 = 3,120 requests/s`
 
-### A tiny Little's Law calculator
+Instances required at the measured per-instance capacity:
 
-```python
-def in_flight_requests(throughput_per_second, average_latency_ms):
-    latency_seconds = average_latency_ms / 1000
-    return throughput_per_second * latency_seconds
+`ceil(3,120 / 400) = 8 instances`
 
-print(in_flight_requests(800, 150))  # 120.0
-print(in_flight_requests(800, 600))  # 480.0
-```
+If one instance must be allowed to fail without violating the target, provision 9 instances or explicitly include N-1 capacity in the calculation. This assumes load is evenly distributed and shared dependencies can support the same throughput. Verify those assumptions with a load test.
 
-## 8. Common performance mistakes
+## 8. Common scaling patterns
 
-1. **Reporting only average latency.** Always inspect percentiles and the error rate.
-2. **Confusing offered load with completed throughput.** Rejected or timed-out requests are not successful work.
-3. **Ignoring queueing.** A function can be fast while requests wait seconds for a connection.
-4. **Increasing thread count blindly.** More threads can increase context switching, memory usage and downstream pressure.
-5. **Retrying without limits.** Retries can amplify overload; use deadlines, retry budgets, backoff and jitter.
-6. **Benchmarking unrealistic data.** A tiny in-memory dataset may hide index, cache and disk behavior.
-7. **Changing several variables at once.** You will not know which change caused the result.
-8. **Optimizing the wrong boundary.** A 2 ms function improvement is irrelevant if the request spends 400 ms waiting on a remote service.
+- **Read replicas:** move read traffic away from the primary database, accepting possible replication lag.
+- **Caching:** avoid repeating expensive reads; define freshness and invalidation.
+- **Queues and workers:** separate slow or bursty work from synchronous user requests.
+- **Partitioning/sharding:** distribute large datasets and write load across partitions.
+- **CDN:** serve cacheable content near users.
+- **Autoscaling:** add/remove instances based on meaningful metrics, with warm-up and cooldown.
+- **Load shedding:** reject low-priority work when the system is saturated instead of failing every request.
 
-## 9. Interview problem: diagnose a slow API
+Each pattern solves a different bottleneck. Do not add a queue to fix a slow indexed query, or add a cache to fix CPU-heavy image processing without first identifying the bottleneck.
 
-**Interviewer:** An endpoint normally responds in 100 ms. During a sale, p50 is 120 ms but p99 becomes 4 seconds. CPU is only 45%. What would you investigate?
+## 9. Failure modes introduced by scale-out
 
-**Strong answer:**
-1. Confirm the metric boundary and compare client-observed and server-side latency.
-2. Inspect p50/p95/p99 and errors over time; split by route, region, tenant and cache-hit status.
-3. Inspect distributed traces for slow requests and compare queue time with service time.
-4. Check database connection-pool wait, slow queries, locks, cache misses and external dependency latency.
-5. Check offered RPS versus successful throughput and queue depth.
-6. Inspect retries and timeout amplification.
-7. Form a hypothesis, change one thing, and run a repeatable load test.
+1. **Instance failure:** load balancer health checks should remove unhealthy instances.
+2. **Uneven load:** long-lived connections or sticky sessions can overload one instance.
+3. **Shared dependency overload:** more app instances increase DB/cache/third-party traffic.
+4. **Cold start:** new instances may need time to load code, warm caches or establish pools.
+5. **Autoscaling lag:** traffic can spike faster than instances start.
+6. **State leakage:** local files or in-memory sessions disappear when an instance is replaced.
+7. **Retry amplification:** clients retry failed requests and increase offered load.
 
-**Possible root causes and evidence**
+A scalable service needs bounded queues, deadlines, retries with backoff and jitter, graceful shutdown, readiness checks and observability.
 
-| Suspected cause | Evidence to look for | Possible action |
-|---|---|---|
-| DB connection pool exhausted | pool wait rises; DB may not show high CPU | fix connection leaks, tune pool, reduce DB work |
-| Missing/inefficient index | slow query plan and high rows scanned | add a workload-appropriate index |
-| Cache stampede | many simultaneous misses for same key | request coalescing, TTL jitter, stale-while-revalidate |
-| Slow external service | one downstream span dominates | deadline, isolation, fallback only if safe |
-| Worker queue saturation | queue time and depth rise | bound queue, shed load, add workers if downstream can scale |
-| Retry storm | attempts per logical request rise | retry budget, exponential backoff and jitter |
+## 10. Practical lab: stateless API
 
-Do not choose an action until the evidence supports the hypothesis.
+Build a tiny API with two application processes. Store user sessions in a shared Redis instance or use signed tokens. Route requests alternately to both processes. Verify that login on instance A is followed by a valid request on instance B.
 
-## 10. Interview questions with model answers
+Suggested test cases:
+- login, then route to another instance;
+- restart one app instance;
+- restart all app instances while preserving shared state;
+- make the session store unavailable;
+- expire or revoke a token;
+- send 10× traffic and inspect the database connection pool.
 
-**Q1. What is the difference between latency and throughput?**  
-Latency is the time one operation takes. Throughput is the amount of completed work per unit time. They are related but not interchangeable: batching can raise throughput while increasing the time an individual item waits.
+Record p50/p95/p99, successful RPS, error rate, CPU, memory, DB connections and queue depth.
 
-**Q2. What is concurrency?**  
-The number of operations in progress at the same time. It includes operations waiting on I/O, not only CPU execution.
+## 11. Interview questions and answers
 
-**Q3. State Little's Law.**  
-L = λW. Average in-flight population equals average throughput/arrival rate multiplied by average time in the system, provided the system is stable and the measurements use the same boundary.
+**Q1. Vertical vs horizontal scaling?** Vertical adds resources to one machine; horizontal adds machines and distributes workload. Vertical is simpler; horizontal offers more elastic capacity but introduces distributed coordination and partial failures.
 
-**Q4. A service handles 2,000 requests/s at 250 ms average latency. Estimate concurrency.**  
-2,000 × 0.25 = 500 requests in flight on average.
+**Q2. Does horizontal scaling always increase throughput linearly?** No. Shared dependencies, coordination, locks, hot partitions, network overhead and uneven routing limit the gain.
 
-**Q5. Why is p99 more useful than average for user experience?**  
-It reveals the slow tail. Averages can hide a small but meaningful population of users who see very slow responses.
+**Q3. What does stateless service mean?** Any healthy instance can process a request without relying on client state held only in that instance's local memory.
 
-**Q6. Can CPU be low while latency is high?**  
-Yes. Requests may wait on network I/O, locks, database connections, disk or a downstream service.
+**Q4. Is JWT automatically better than server-side sessions?** No. JWT can reduce session lookups but makes revocation, token lifetime, claim freshness and key rotation important. Shared sessions can be easier to revoke and update.
 
-**Q7. What happens when arrival rate exceeds service capacity?**  
-The backlog grows. Waiting time and resource consumption rise until work is rejected, clients time out, or the overload ends.
+**Q5. Why can adding web servers make a database outage more likely?** More web instances may create more DB connections and queries, overwhelming the shared database.
 
-**Q8. Does adding a queue solve overload?**  
-No. A queue buffers bursts and decouples producers from consumers, but sustained arrival above processing capacity still grows the queue. Bound it and define backpressure or load shedding.
+**Q6. When would you keep a monolith on one machine?** When workload and availability needs are modest and operational simplicity is valuable. Scale only when measurements justify complexity.
 
-**Q9. Does increasing thread count always improve throughput?**  
-No. It may increase contention, context switching and memory use, or overload downstream dependencies. Measure the bottleneck first.
+**Q7. What is a bottleneck?** The resource or component that constrains end-to-end throughput or latency under a particular workload.
 
-**Q10. How do you reduce tail latency?**  
-Find the source using traces and histograms; reduce queueing and contention; bound fan-out; use deadlines; isolate dependencies; avoid retry storms; and make slow paths predictable. Hedged requests are a specialized option only when duplicate work is safe and capacity permits.
+**Q8. How do you design for N-1 capacity?** Ensure remaining healthy instances can carry target load after one instance or failure domain is lost; verify shared dependencies also survive.
 
-**Q11. What is the difference between service time and response time?**  
-Service time is time spent processing at a component; response time includes waiting and other overhead across the defined boundary.
+**Q9. What is the role of a load balancer?** Distribute requests among healthy instances according to routing and health policies; it does not fix an overloaded downstream database.
 
-**Q12. What is saturation?**  
-Demand has reached or exceeded available capacity, causing queueing, rejection or resource exhaustion.
+**Q10. What should trigger autoscaling?** A metric correlated with demand and user impact—such as queue age, CPU, in-flight requests or request rate—plus safeguards for startup time and dependency capacity.
 
-**Q13. How do you design a benchmark?**  
-Use representative data and traffic mix, warm up, state offered load, run long enough to observe steady state, record percentiles/errors/throughput/resource metrics, repeat runs and document the environment.
+## 12. Assignments with worked solutions
 
-**Q14. What is coordinated omission?**  
-A closed-loop load generator waits for a response before sending the next request. When the system slows, the generator also sends fewer requests, potentially hiding the latency that would have occurred under a fixed external arrival rate. Use an appropriate open-loop model for the workload being tested.
+**A.** Each instance handles 250 requests/s. Peak load is 1,500 requests/s. You need 25% headroom and one-instance failure tolerance. How many instances?
 
-**Q15. When is batching useful?**  
-When per-item overhead is high and a small wait to collect a batch is acceptable. It often improves throughput but can increase per-item latency and memory use.
+Solution: target = 1,500 × 1.25 = 1,875 requests/s. Need ceil(1,875/250) = 8 instances to meet target. To tolerate one failure while maintaining this capacity, provision 9 instances (8 remaining). Assumes even distribution and no shared bottleneck.
 
-## 11. Assignments with worked solutions
+**B.** A service stores sessions only in local memory. Explain two ways to make it horizontally scalable.
 
-### Assignment A — Estimate concurrency
+Solution: move sessions to shared storage, or use signed tokens for suitable session claims. Explain revocation, expiry, key rotation and dependency failure behavior.
 
-A service completes 1,500 requests/s at 80 ms average latency. Estimate average in-flight requests.
+**C.** App instances doubled, but throughput did not improve and DB latency doubled. What next?
 
-**Solution:** 80 ms = 0.08 s. L = 1,500 × 0.08 = **120 requests**.
+Solution: inspect query rate, pool wait, DB CPU/IOPS, lock waits, cache hit ratio and connection count. Reduce redundant reads, tune queries/indexes, pool connections and possibly use replicas or caching if read patterns permit.
 
-### Assignment B — Estimate overload backlog
+## 13. Further reading
 
-A queue receives 1,300 jobs/s. Workers complete 1,000 jobs/s. Assume this lasts for 45 seconds and ignore retries and drops. How much does the backlog grow?
+- [Google SRE Books](https://sre.google/books/) — overload, capacity and reliability.
+- [Amazon Builders' Library](https://aws.amazon.com/builders-library/) — production scaling and failure behavior.
+- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/) — scalability patterns.
+- [Kubernetes Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — one implementation of horizontal scaling.
+- [The Tail at Scale](https://research.google/pubs/the-tail-at-scale/) — tail behavior in large services.
 
-**Solution:** net growth = 1,300 − 1,000 = 300 jobs/s. Growth over 45 seconds = 300 × 45 = **13,500 jobs**.
+## 14. Self-check
 
-### Assignment C — Diagnose high p99
+- [ ] I can explain scale-up and scale-out with real examples.
+- [ ] I can identify the bottleneck in a multi-tier architecture.
+- [ ] I can explain stateless application instances and where state belongs.
+- [ ] I can estimate N-1 instance capacity with headroom.
+- [ ] I can explain why horizontal scaling is not linear.
+- [ ] I can describe failure modes and metrics to monitor.
 
-A service has p50=70 ms, p95=110 ms and p99=2,000 ms. CPU is low and DB connection wait is high.
-
-**Solution guide:** the tail is likely dominated by waiting for a scarce database connection or by a subset of slow DB operations. Verify with traces, pool metrics, query plans and per-query histograms. Do not simply add API threads; that could increase pressure on the pool.
-
-### Assignment D — Explain a design trade-off
-
-Would you use a larger batch size to improve throughput?
-
-**Solution guide:** only if the workload benefits from amortized per-item overhead and the additional waiting time fits the latency objective. Measure throughput, p95/p99, memory and failure recovery at several batch sizes. State the chosen operating point.
-
-## 12. Further reading and source notes
-
-- [Performance Concepts — University of Washington reading](https://courses.cs.washington.edu/courses/csep590a/18au/readings/Performance%20Concepts.pdf) — response time, throughput, utilization and queueing foundations.
-- [Little's Law and Fundamental Laws — University of Washington](https://homes.cs.washington.edu/~lazowska/qsp/Images/Chap_03.pdf) — formal background and consistent measurement boundaries.
-- [The Tail at Scale — Google Research](https://research.google/pubs/the-tail-at-scale/) — why tail latency becomes a system-level concern.
-- [Google SRE: Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) — monitoring principles.
-- [Amazon Builders' Library: Timeouts, retries and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/) — timeout and retry behavior under partial failure.
-- See [the course bibliography](../REFERENCES.md) for books, RFCs, product documentation and further research.
-
-## 13. Chapter completion checklist
-
-- [ ] I can define latency, response time, service time, throughput, concurrency, utilization and saturation.
-- [ ] I can apply Little's Law and keep units consistent.
-- [ ] I can explain p50, p95, p99 and p99.9.
-- [ ] I can explain why queueing rises near capacity.
-- [ ] I can use traces and metrics to find a slow dependency.
-- [ ] I ran the lab and recorded reproducible measurements.
-- [ ] I can answer the interview questions without memorizing a script.
-
-**One-sentence takeaway:** performance is a relationship between offered work, available capacity and time spent waiting; measure all three before changing the architecture.
+**Key takeaway:** scale the bottleneck, not the diagram. Stateless application instances make scale-out easier, but databases, caches, queues and network dependencies still need their own capacity and failure plans.
