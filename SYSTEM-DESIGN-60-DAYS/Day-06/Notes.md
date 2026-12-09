@@ -1,59 +1,116 @@
-# Day 06 — API design: REST, RPC, GraphQL and contracts
+# Day 06 — DNS, HTTP, HTTPS and TLS
 
-**Chapter format:** This is a standalone study chapter. Read it without needing the roadmap or another day. The chapter includes the learning objective, practical context, architecture, interview perspective and exercises. Treat the further-reading links as a starting bibliography, not as a substitute for understanding the guarantees and limitations in the underlying sources.
+**Chapter standard:** standalone textbook chapter with first-principles explanation, practical system-design context, worked examples, interview questions, exercises and primary references.
 
-### Day 06 — API design: REST, RPC, GraphQL and contracts
+## 1. What happens when a user opens a website?
 
-**Why it matters.** API design: REST, RPC, GraphQL and contracts is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A browser needs to turn a human-readable name into an address, establish a secure connection, send an HTTP request and interpret the response. Each step has latency and failure modes.
 
-**Real-world problem.** Design task APIs for create, read, update, delete, filtering and pagination.
+## 2. DNS
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+The Domain Name System maps names such as `shop.example.com` to records such as A (IPv4), AAAA (IPv6), CNAME (alias), MX (mail routing), TXT (text/policy) and NS (authoritative name server).
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+A simplified lookup:
+1. The client checks its local/browser/OS cache.
+2. If not found, it asks a recursive resolver.
+3. The resolver may consult root, TLD and authoritative name servers.
+4. The answer is cached according to TTL and returned to the client.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+DNS is distributed and cached. A DNS change is not necessarily visible everywhere immediately because resolvers may retain previous answers until their TTL expires. Low TTL can improve agility but increases lookup traffic and dependence on resolvers.
+
+## 3. HTTP request/response
+
+HTTP is an application protocol with a request and response. A request has a method, target, headers and optional body. A response has a status code, headers and optional body.
+
+Common methods:
+- GET retrieves a representation and should not change server state.
+- POST submits data or requests processing.
+- PUT replaces a resource representation and is intended to be idempotent.
+- PATCH partially updates a resource.
+- DELETE requests removal.
+
+Common status classes: 2xx success, 3xx redirection, 4xx client/request issue, 5xx server/dependency issue. Status semantics matter: 401 means authentication is required/invalid; 403 means the caller is not allowed; 429 indicates rate limiting; 503 indicates temporary service unavailability.
+
+HTTP is stateless at the protocol level: each request carries the information needed to interpret it, though applications may use cookies or tokens to maintain sessions.
+
+## 4. HTTP versions
+
+- HTTP/1.1 commonly uses persistent TCP connections, but parallel requests historically needed multiple connections and application-level head-of-line effects can appear.
+- HTTP/2 multiplexes multiple streams over one TCP connection and compresses headers. Packet loss at TCP level can still delay all streams on that connection.
+- HTTP/3 uses QUIC over UDP, enabling independent streams and faster connection establishment in suitable conditions. It does not remove network latency or server bottlenecks.
+
+Use version-aware tooling and verify the protocol negotiated by the client and server.
+
+## 5. HTTPS and TLS
+
+HTTPS is HTTP protected by TLS. TLS provides encryption, integrity and server authentication (and optionally client certificate authentication). In a simplified TLS handshake, the client and server negotiate parameters, authenticate the server certificate, establish shared traffic keys and then exchange encrypted application data.
+
+TLS does not make an application secure by itself. The application still needs authorization, input validation, secure cookies, safe token handling, key rotation and protection against business-logic abuse.
+
+## 6. End-to-end request timeline
 
 ```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+sequenceDiagram
+ participant B as Browser
+ participant D as DNS Resolver
+ participant S as Server
+ B->>D: Resolve shop.example.com
+ D-->>B: IP address (cached by TTL)
+ B->>S: TCP/QUIC connection
+ B->>S: TLS handshake
+ B->>S: HTTP GET /products
+ S-->>B: HTTP 200 + response
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+The diagram is conceptual: HTTP/3 uses QUIC rather than a separate TCP connection, and TLS is integrated with QUIC.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 7. Cache and connection implications
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+DNS caching reduces lookup work but can delay failover. HTTP caching uses Cache-Control, validators such as ETag, and conditional requests. Connection reuse avoids repeating connection and TLS setup. Compression reduces bytes but consumes CPU. Every optimization trades resources and freshness.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+## 8. Practical lab
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+Run:
+- `dig example.com A` or `nslookup example.com` to inspect DNS.
+- `curl -v --http1.1 https://example.com`
+- `curl -v --http2 https://example.com` if curl supports HTTP/2.
+- Browser developer tools to inspect request headers, response headers, cache behavior and timing.
+- `openssl s_client -connect example.com:443 -servername example.com` to inspect a TLS certificate chain.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+Record DNS, connect, TLS, time-to-first-byte and total times. Do not assume every network supports every HTTP version.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+## 9. Interview questions
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+1. Why does DNS use caching? To reduce lookup latency and resolver load; TTL controls cache lifetime.
+2. Why can DNS failover be slow? Resolvers may cache old answers until TTL expiry, and client behavior varies.
+3. What does HTTPS add? TLS encryption, integrity and server authentication.
+4. Does TLS prove the user is authorized? No; authentication and authorization are application concerns.
+5. What is the difference between HTTP/2 and HTTP/3? HTTP/2 multiplexes streams over TCP; HTTP/3 uses QUIC over UDP with independent stream behavior.
+6. What does idempotent mean? Repeating the same operation has the same intended effect as performing it once.
+7. What is an ETag? A representation validator used for conditional requests and cache revalidation.
+8. Why reuse connections? It reduces handshake and setup overhead, though connections still need lifecycle management.
 
-## Further reading and primary references
-- [Google Site Reliability Engineering](https://sre.google/books/) — reliability, monitoring, overload and operations.
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/) — production engineering patterns and operational trade-offs.
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/) — cloud patterns and reference architectures.
-- [Martin Fowler — Patterns of Distributed Systems](https://martinfowler.com/articles/patterns-of-distributed-systems/) — distributed systems concepts and implementation patterns.
-- [System Design Primer](https://github.com/donnemartin/system-design-primer) — open-source topic map and interview practice.
-- [Designing Data-Intensive Applications — publisher page](https://dataintensive.net/) — deeper background on data systems; use the book through legitimate access.
+## 10. Assignments and answers
 
-**Reading rule:** use vendor documentation to verify exact product behavior, and use books/papers to understand underlying principles. Do not treat a blog diagram as a universal design prescription.
+**A.** A DNS record is changed but some users still reach the old server. Why?  
+**Answer:** Resolver/client caches may hold the previous answer until TTL expiry. Also consider authoritative propagation, negative caching and application-level connection reuse.
+
+**B.** A service returns 401 to a valid logged-in user who lacks the required role. Is that ideal?  
+**Answer:** Usually 403 is more appropriate for an authenticated principal lacking permission; 401 is for missing/invalid authentication credentials.
+
+**C.** The TLS certificate is valid, but an attacker can call another user's order endpoint. Why?  
+**Answer:** TLS secures the channel; it does not enforce object-level authorization. The server must verify the authenticated user owns or may access the requested order.
+
+## Further reading
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
+- [RFC 1034 — DNS Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034)
+- [RFC 1035 — DNS Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035)
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446)
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114)
+
+## Self-check
+- [ ] I can explain DNS resolution and TTL.
+- [ ] I can read an HTTP request and response.
+- [ ] I can distinguish HTTP/1.1, HTTP/2 and HTTP/3.
+- [ ] I can explain what TLS guarantees and what it does not.
+- [ ] I can measure DNS, connection, TLS and server timing.
