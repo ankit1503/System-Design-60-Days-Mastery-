@@ -98,3 +98,108 @@ Fanout can dominate: one message to a group of 100,000 recipients creates much m
 - [ ] I can design reconnect and replay.
 - [ ] I understand connection memory and fanout.
 - [ ] I can explain why sockets do not provide exactly-once business delivery.
+
+
+---
+
+## Advanced chapter: operating real-time connections
+
+### 1. Choose the transport from the interaction pattern
+
+~~~mermaid
+flowchart TD
+  A["Need server-to-client updates?"] --> B{"Must client send anytime?"}
+  B -->|Yes| C["WebSocket"]
+  B -->|No| D{"Updates are one-way and event-like?"}
+  D -->|Yes| E["SSE"]
+  D -->|No| F["Long polling or ordinary polling"]
+~~~
+
+| Mechanism | Direction | Connection behavior | Strong fit |
+|---|---|---|---|
+| Polling | Client asks repeatedly | Repeated short requests | Infrequent updates |
+| Long polling | Client asks; server waits | Request held until event/timeout | Simple near-real-time updates |
+| SSE | Server to client | Persistent HTTP response stream | Notifications, dashboards |
+| WebSocket | Full duplex | Persistent upgraded connection | Chat, collaboration, interactive apps |
+
+WebSocket is not automatically the best choice for every live feature. If the server only needs to publish updates, SSE can be simpler and works naturally with HTTP semantics.
+
+### 2. WebSocket lifecycle
+
+~~~mermaid
+sequenceDiagram
+  participant C as Browser / app
+  participant E as Edge proxy
+  participant S as WebSocket service
+  C->>E: HTTP upgrade request
+  E->>S: Forward upgrade
+  S-->>C: 101 Switching Protocols
+  Note over C,S: Persistent bidirectional channel
+  C->>S: Client message
+  S-->>C: Server event
+  S-->>C: Ping / heartbeat
+  C-->>S: Pong
+  C->>S: Close frame
+  S-->>C: Close frame
+~~~
+
+The initial handshake is HTTP-based. After upgrade, frames travel over the connection. A reverse proxy must support WebSocket upgrades and suitable idle timeouts. Authentication can occur during the handshake or through a carefully designed application message, but do not accept unauthenticated subscriptions.
+
+### 3. SSE framing and reconnect behavior
+
+SSE uses a text stream with event fields such as event, id, retry, and data. The browser EventSource API can reconnect automatically. The server can send an event ID; the client reconnects with Last-Event-ID so the server can resume from a known position if it retains events.
+
+SSE is one-way from server to client. Client actions use normal HTTP requests. This separation can simplify authorization, caching, and observability.
+
+### 4. Heartbeats, presence and dead connections
+
+A TCP connection can remain apparently established after a mobile device loses connectivity. Use application-level heartbeats or transport keepalives, idle timeouts, and cleanup logic. A heartbeat proves recent liveness, not that a user is actively looking at the screen.
+
+Presence should be modeled with leases/expiry rather than a permanent online boolean. A device can disappear without sending a clean disconnect.
+
+### 5. Scaling persistent connections
+
+~~~mermaid
+flowchart LR
+  C1["Clients"] --> LB["Connection-aware load balancer"]
+  LB --> G1["Gateway A"]
+  LB --> G2["Gateway B"]
+  G1 --> R["Presence / connection registry"]
+  G2 --> R
+  P["Message producer"] --> B["Broker / pub-sub"]
+  B --> G1
+  B --> G2
+~~~
+
+A gateway owns the live sockets connected to it. A message for a user connected to another gateway must be routed through a broker or distributed connection registry. Sticky sessions can help keep reconnects on the same node, but they do not solve cross-node message delivery or node failure.
+
+Capacity planning must consider concurrent connections, memory per connection, outbound queue size, heartbeat rate, file descriptors, TLS cost, and reconnect storms.
+
+### 6. Backpressure and slow clients
+
+Bound outgoing queues per connection. When a client is slow:
+- Pause reading upstream messages where possible.
+- Drop replaceable ephemeral updates such as cursor positions.
+- Persist durable messages for later delivery.
+- Disconnect clients whose queues remain over limit.
+- Resume from a sequence/event ID after reconnect.
+
+Never let one slow client create an unbounded memory queue.
+
+### 7. Reliability semantics
+
+A live socket does not guarantee exactly-once delivery. Connections break and clients reconnect. Give durable messages stable IDs, persist them, acknowledge at the application layer, and deduplicate on receipt. Distinguish sent, delivered, and read states; they mean different things.
+
+### 8. Interview questions
+
+**Why is WebSocket not the same as TCP?** TCP is a byte-stream transport. WebSocket defines message framing and control frames over a persistent connection.
+
+**How do you scale chat across many gateway instances?** Keep local socket ownership at gateways, use a broker to route events between gateways, persist durable messages, and maintain expiring presence/connection metadata.
+
+**How do you recover after reconnect?** Client supplies its last acknowledged event/message ID; server replays retained durable messages and deduplicates.
+
+### 9. Solved design exercise
+
+**Requirement:** Live order tracking, where customers only receive status updates.
+
+**Solution:** Prefer SSE if the interaction is one-way. The client opens an authenticated stream for its order. The service emits status changes with monotonically ordered event IDs. On reconnect, Last-Event-ID resumes from a durable event log or the latest order state. Normal HTTP endpoints handle cancellation and other commands. Add per-user authorization, heartbeat, bounded queues, and fallback polling for unsupported networks.
