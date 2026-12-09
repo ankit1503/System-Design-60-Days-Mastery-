@@ -1,57 +1,61 @@
-# Day 21 — Search systems and autocomplete
+# Day 21 — Messaging: Queues, Pub/Sub and Event Streaming
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the distributed-systems guarantee, identify assumptions and failure cases, and defend the design in an interview.
 
-### Day 21 — Search systems and autocomplete
+## 1. Why asynchronous messaging?
 
-**Why it matters.** Search systems and autocomplete is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A synchronous request waits for the downstream operation to finish. This is simple but couples availability and latency: if email provider is slow, should order creation also be slow? Messaging lets the producer persist work and continue while consumers process independently.
 
-**Real-world problem.** Search products by title, brand, category and typo-tolerant prefix.
+## 2. Queue vs pub/sub vs event log
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+- **Work queue:** a message is typically processed by one competing consumer from a group. Useful for jobs such as image resizing.
+- **Pub/sub:** an event is delivered to multiple subscribers. Useful when order-created triggers email, analytics and inventory workflows.
+- **Event stream/log:** durable ordered records within partitions, retained for a configured period and replayable by consumers. Useful for event pipelines and multiple independent consumer groups.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+The words vary by product. Understand broker semantics rather than assuming all products implement the same model.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. Kafka, RabbitMQ and SQS concepts
+
+- **Kafka:** topics are split into partitions; records within a partition are ordered. Consumer groups divide partitions among consumers. Offsets track progress. Retention enables replay.
+- **RabbitMQ:** exchanges route messages to queues using routing keys/bindings; acknowledgements and queue semantics support work distribution and routing patterns.
+- **Amazon SQS:** managed queue service; standard queues provide at-least-once delivery and best-effort ordering, while FIFO queues provide ordering/deduplication features within documented limits.
+
+Choose based on replay, ordering, routing, retention, operations, throughput and managed-service needs.
+
+## 4. Message contract
+
+A robust event includes event ID, type, schema version, occurred-at timestamp, producer, aggregate/entity ID and payload. Do not put secrets or unnecessary personal data in events. Design schema evolution and retention/deletion rules.
+
+## 5. Partitioning and ordering
+
+Ordering is generally scoped, not global. Kafka preserves order within a partition. Use a key such as order ID when events for one order must be ordered together. A hot key can overload one partition. Global ordering is expensive and rarely necessary.
+
+## 6. Architecture
 
 ```mermaid
 flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
+ O[Order service] -->|OrderCreated| B[(Broker)]
+ B --> E[Email consumer]
+ B --> A[Analytics consumer]
+ B --> I[Inventory consumer]
+ E --> P[Email provider]
+ I --> DB[(Inventory DB)]
 ```
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 7. Interview questions
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+1. Queue vs pub/sub? Queue distributes work among consumers; pub/sub broadcasts to independent subscribers.
+2. Why Kafka? Durable partitioned log, replay and high-throughput stream processing.
+3. Why RabbitMQ? Flexible routing and queue semantics for task distribution.
+4. Why SQS? Managed queue with reduced broker operations.
+5. Is ordering global? Usually no; often partition- or queue-scoped.
+6. What if a consumer crashes? Unacknowledged work can be redelivered according to broker semantics; consumer must be idempotent.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 8. Exercise and answer
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
-
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
-
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
-
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+An order should trigger email, analytics and invoice generation. **Answer:** publish an OrderCreated event to a durable broker; each consumer group independently processes it. Persist the event with a transactional outbox to avoid DB commit + publish dual-write loss.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [RabbitMQ documentation](https://www.rabbitmq.com/docs)
+- [Amazon SQS developer guide](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html)
