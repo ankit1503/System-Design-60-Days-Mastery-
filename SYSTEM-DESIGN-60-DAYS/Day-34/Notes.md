@@ -1,57 +1,53 @@
-# Day 34 — CAP, PACELC and consistency trade-offs
+# Day 34 — Disaster Recovery, Backups, RPO and RTO
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the architecture pattern, its guarantees, trade-offs, operational risks and interview use cases.
 
-### Day 34 — CAP, PACELC and consistency trade-offs
+## 1. Disaster recovery is a tested capability
 
-**Why it matters.** CAP, PACELC and consistency trade-offs is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+Disaster recovery (DR) is the ability to restore service and data after a severe failure such as region loss, accidental deletion, ransomware or corruption. A backup that has never been restored is an assumption, not a proven recovery capability.
 
-**Real-world problem.** A key-value service must decide what to do during a network partition.
+## 2. RPO and RTO
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss measured in time.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Example: RPO 5 minutes means recovery may lose at most 5 minutes of data under the plan; RTO 60 minutes means service should be restored within one hour.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. Backup strategies
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+- Full backup: copy all selected data.
+- Incremental/differential: copy changes since a baseline.
+- Point-in-time recovery: restore base backup plus transaction logs.
+- Immutable/offline backup: protect against deletion or ransomware.
+- Cross-account/cross-region copy: reduce common-mode risk.
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Replication is not backup: corruption or malicious deletion can replicate too.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+## 4. DR runbook
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+1. Declare incident and assign incident commander.
+2. Identify failure and data-loss window.
+3. Stop/fence unsafe writes.
+4. Restore/promote from known-good recovery point.
+5. Validate data integrity and dependencies.
+6. Route traffic gradually.
+7. Reconcile queued/ambiguous operations.
+8. Communicate status and document timeline.
+9. Test failback later.
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+## 5. Interview questions
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+1. RPO vs RTO? Data-loss tolerance vs recovery-time tolerance.
+2. Is replication a backup? No; it can replicate corruption/deletion.
+3. Why immutable backup? Protect from attackers or accidental deletion.
+4. What is point-in-time recovery? Restore to a specific time using backups plus logs.
+5. How prove DR works? Regular restore/failover drills and measured recovery.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+## 6. Exercise and answer
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
-
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+A payment ledger has RPO 0 for acknowledged transactions and RTO 30 minutes. **Answer:** define synchronous durability/replication guarantee for acknowledged commits, durable log retention and tested regional recovery; ensure all dependent services can recover within 30 minutes. This is costly and must be validated with failure drills.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [AWS Backup documentation](https://docs.aws.amazon.com/aws-backup/latest/devguide/whatisbackup.html)
+- [Google SRE: Disaster planning](https://sre.google/sre-book/service-best-practices/)
+- [PostgreSQL continuous archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html)
