@@ -110,3 +110,96 @@ flowchart LR
 - [ ] I can compare token bucket, leaky bucket and sliding windows.
 - [ ] I can reason about local vs global quotas.
 - [ ] I can define fail-open/fail-closed behavior.
+
+
+---
+
+## Advanced chapter: API gateways, quotas and distributed rate limiting
+
+### 1. Gateway responsibilities
+
+~~~mermaid
+flowchart LR
+  C["Client"] --> G["API gateway"]
+  G --> Auth["Authentication"]
+  G --> RL["Rate limit / quota"]
+  G --> V["Validation / routing"]
+  V --> A["Service A"]
+  V --> B["Service B"]
+  A --> D["Data layer"]
+  B --> D
+~~~
+
+A gateway can centralize authentication enforcement, routing, request-size limits, rate limiting, TLS policy, protocol translation, and access logs. Avoid putting all business logic into the gateway; domain rules belong in the owning service.
+
+### 2. Rate limiting algorithms
+
+**Fixed window:** Count requests in a fixed time bucket. Simple, but a client can burst around the boundary.
+
+**Sliding log:** Store timestamps of recent requests. Accurate but memory/compute expensive.
+
+**Sliding-window counter:** Combine current and previous bucket counts weighted by elapsed time. Lower memory than a full log, approximate behavior.
+
+**Token bucket:** Tokens refill at a steady rate up to a capacity. A request consumes tokens. It allows controlled bursts while enforcing a long-term rate.
+
+~~~mermaid
+flowchart LR
+  R["Refill tokens at rate r"] --> B["Bucket with capacity C"]
+  B --> Q{"Enough tokens?"}
+  Q -->|Yes| A["Consume token; allow"]
+  Q -->|No| X["Reject or delay"]
+~~~
+
+**Leaky bucket:** Requests enter a queue drained at a fixed rate. It smooths output, but queue length and wait time must be bounded.
+
+### 3. Token bucket worked example
+
+Suppose capacity C = 10 tokens and refill rate r = 2 tokens/second. A client can send a burst of 10 requests when full. If it spends all tokens, it earns 2 tokens each second. After 3 seconds it has 6 tokens, assuming no intervening requests.
+
+The bucket limits sustained average rate while allowing short bursts. It does not mean every arbitrary one-second interval contains at most exactly two requests.
+
+### 4. Distributed rate limiting
+
+If there are five gateway instances and each independently permits 100 requests per minute, a client may receive up to 500 requests per minute if traffic is evenly split. A global quota needs shared coordination or a deliberate allocation strategy.
+
+Options:
+- Central atomic counter in Redis or another low-latency store.
+- Partitioned counters by client/key.
+- Local token allocations leased from a central quota manager.
+- Approximate local limits with periodic reconciliation.
+
+Central counters improve global correctness but add latency and a dependency. Local leases reduce per-request coordination but can temporarily exceed strict global limits if unused tokens are stranded or nodes fail.
+
+### 5. Redis atomicity
+
+A naive sequence of GET, check, INCR is racy: two requests can both observe available capacity and both proceed. Use an atomic Lua script or another transactional primitive so read/check/update happens as one operation. Set expiry carefully so old keys do not accumulate.
+
+### 6. Identity and key selection
+
+Rate limit by the correct identity:
+- Authenticated user or tenant for product quotas.
+- API key for partner quotas.
+- IP address as a coarse abuse signal, not the only identity (many users share NAT).
+- Route/operation for expensive endpoints.
+
+Do not trust arbitrary X-Forwarded-For values. Derive client IP from a trusted proxy chain.
+
+### 7. Response contract
+
+When rejecting, return 429 and useful rate-limit metadata. Retry-After can tell clients when to retry. Clients should use exponential backoff with jitter and respect server guidance. Avoid retrying immediately, which increases overload.
+
+### 8. Failure policy
+
+If the rate-limit store is unavailable:
+- Fail closed for expensive/high-risk operations where abuse would be dangerous.
+- Fail open only where availability is more important and a local emergency cap exists.
+- Use a bounded local fallback and emit an alert.
+- Do not let a dependency outage create an unlimited traffic path.
+
+### 9. Interview questions and solved exercise
+
+**Why is a local per-instance limit not a global quota?** Each instance has independent state; traffic spread across instances multiplies the effective allowance.
+
+**How do you avoid a Redis race?** Use a single atomic operation/script to check and consume capacity, with a key TTL and well-defined time source.
+
+**Design tiered API quotas:** Identify caller by authenticated tenant/API key, define per-route cost, use token buckets for burst/sustained control, store global counters atomically or lease quota blocks to gateways, return 429 with retry guidance, and monitor rejection rate and store latency.
