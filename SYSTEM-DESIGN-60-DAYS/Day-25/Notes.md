@@ -1,57 +1,59 @@
-# Day 25 — Microservices boundaries and service decomposition
+# Day 25 — Leader Election, Distributed Locks and Quorums
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain the distributed-systems guarantee, identify assumptions and failure cases, and defend the design in an interview.
 
-### Day 25 — Microservices boundaries and service decomposition
+## 1. Leader election
 
-**Why it matters.** Microservices boundaries and service decomposition is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A leader coordinates a task such as log replication, scheduled work or partition ownership. Election requires membership, timeouts, voting and a way to prevent an old leader from acting after a new one is chosen.
 
-**Real-world problem.** A monolith's checkout, catalog and payment modules need clearer ownership.
+A timeout is suspicion, not proof of failure. A slow network can make a healthy node appear dead. Use terms/epochs and quorum-based election to avoid multiple leaders being accepted.
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+## 2. Distributed locks
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+A distributed lock coordinates access to a shared resource. Common mistakes include assuming lock expiry proves the previous owner stopped, using wall-clock time as a correctness guarantee, or allowing stale lock holders to write after lease expiration.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. Fencing tokens
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+A lock service grants a monotonically increasing fencing token with each ownership grant. The protected resource remembers the highest token it has accepted and rejects writes with an older token. This prevents an old process from writing after a newer owner takes over.
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+Example:
+- Worker A obtains token 41.
+- A pauses for a long time; its lease expires.
+- Worker B obtains token 42 and writes.
+- A resumes and attempts a write with 41.
+- Storage rejects token 41 because it has already accepted 42.
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+The resource must enforce the token; merely generating it in the lock service is not enough.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 4. Quorums
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+A quorum is a subset of replicas required to approve an operation. Majority quorums intersect. Read/write quorums can be selected to overlap, but consistency depends on protocol assumptions, versions and concurrent writes.
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+## 5. Prefer avoiding distributed locks
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+If possible, use:
+- database unique constraints;
+- atomic compare-and-set;
+- idempotent state transitions;
+- partition ownership;
+- queue consumer groups;
+- single-writer design.
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+Locks introduce expiry, failure, fencing and operational complexity.
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## 6. Interview questions
+
+1. Why is a lease not enough? Old holder may pause and resume after lease expiry.
+2. What is a fencing token? Monotonically increasing ownership epoch enforced by the resource.
+3. What is split brain? Multiple nodes believe they own leadership and act concurrently.
+4. Why majority quorum? Quorums intersect and support safe coordination.
+5. When avoid distributed locks? When database constraints, atomic operations or single-writer partitioning solve the problem more simply.
+
+## 7. Exercise and answer
+
+A cron job must run once across 10 workers. **Answer:** use a coordination service or database lease with monotonically increasing fencing token; make the job's side effects idempotent and have storage reject stale tokens. “Exactly once” execution cannot be guaranteed by a lease alone.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [etcd concurrency API](https://etcd.io/docs/v3.5/dev-guide/api_concurrency_reference_v3/)
+- [ZooKeeper recipes](https://zookeeper.apache.org/doc/current/recipes.html)
+- [Google SRE: Managing Critical State](https://sre.google/sre-book/managing-critical-state/)
