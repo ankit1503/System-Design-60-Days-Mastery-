@@ -1,57 +1,63 @@
-# Day 18 — Load balancing and traffic routing
+# Day 18 — Caching Strategies: Cache-Aside, Read-Through, Write-Through and Write-Back
 
-Standalone textbook chapter. Start with the problem, understand the concepts, trace the design, work the example, then answer the follow-ups and complete the exercise.
+**Learning outcome:** Explain cache placement, read/write semantics, freshness, memory policy and failure handling; choose a strategy from workload evidence.
 
-### Day 18 — Load balancing and traffic routing
+## 1. Why cache?
 
-**Why it matters.** Load balancing and traffic routing is a recurring design decision in production systems. A strong engineer can explain the concept in plain language, identify when it is useful, and describe the failure or cost it introduces.
+A cache stores a copy of data closer to the caller or in a faster medium so repeated reads avoid expensive work. A cache can reduce latency, database load and network traffic. It adds a second copy of data, so freshness and invalidation become design problems.
 
-**Real-world problem.** Distribute traffic across healthy API instances in multiple availability zones.
+## 2. Cache-aside (lazy loading)
 
-**Simple explanation.** Start by identifying the work the system performs, the data it owns, and the promise it makes to users. Then identify the constraint that matters most. Avoid technology-first answers: a database, cache, queue or microservice is useful only when it solves a requirement. Define the happy path and at least one failure path before optimizing.
+Read path:
+1. Application checks cache.
+2. On hit, return cached value.
+3. On miss, read source of truth.
+4. Populate cache with TTL.
+5. Return result.
 
-**Core concepts to master.** Define the terms precisely; explain what they protect or improve; know their limits; and compare at least one alternative. Be able to discuss correctness, latency, throughput, capacity, failure isolation, data freshness, operational complexity and cost where relevant. Separate a mechanism (for example, a queue) from the guarantee it does or does not provide (for example, durable acceptance or exactly-once business effects).
+Write path commonly updates the database then invalidates the cache. This keeps the database authoritative. A race can occur if a read loads old data while a write invalidates; use versioning, short TTLs or stronger coordination where required.
 
-**Architecture sketch.** Draw client → entry/API → core logic → authoritative store. Add cache for repeated reads, queue/worker for independent slow work, and external providers only when the scenario requires them. Label each arrow with request, response, event, replication or bytes. Mark synchronous and asynchronous edges, trust boundaries, source of truth, timeout/retry behavior and observability. This is a starting shape, not a mandatory architecture.
+## 3. Other patterns
 
-```mermaid
-flowchart LR
- C[Client] --> G[Gateway / API]
- G --> S[Core service]
- S --> D[(Source of truth)]
- S -. async event .-> Q[(Queue)]
- Q --> W[Worker]
- S --> M[Metrics / logs / traces]
-```
+- **Read-through:** cache abstraction loads data from source on miss.
+- **Write-through:** write is sent to cache and source synchronously; stronger cache freshness but adds write latency and coordination.
+- **Write-back/write-behind:** write cache first and flush asynchronously; fast writes but risks data loss and needs durable buffering/repair.
+- **Write-around:** writes go directly to database, bypassing cache; avoids polluting cache with one-time writes, but next read misses.
 
-**Worked example and design method.** For the problem above: (1) clarify actors and the most important user journeys; (2) state functional requirements and measurable non-functional targets; (3) estimate average and peak workload with units; (4) define API contracts and data invariants; (5) draw the simplest design; (6) trace one successful request; (7) trace timeout, duplicate, overload and dependency outage; (8) identify the bottleneck and add only the mechanism that addresses it. Explain the chosen trade-off and when you would revisit it.
+## 4. Example: product catalog
 
-**Production uses.** This topic appears in consumer apps, fintech, commerce, media, SaaS and internal platforms. In production, connect the design to measurable outcomes: user-visible latency, successful operations, data correctness, error budget, cost per successful action and time to recover. A component being healthy does not prove the end-to-end journey is healthy.
+Product details are read frequently and updated occasionally. Cache-aside is a good fit: GET checks Redis, misses load SQL, writes update SQL then invalidate product key. Search results may use a separate search index and have different freshness semantics.
 
-**Interview perspective — common follow-ups.**
-1. Explain the idea to a new engineer without jargon.
-2. What requirement makes this design necessary? Could a simpler design work?
-3. What is the source of truth? What data may be stale, cached or recomputed?
-4. What happens if the request is retried, delivered twice or times out after the side effect succeeds?
-5. What is the likely bottleneck at 10× traffic? Which metric would prove it?
-6. What failure has the largest blast radius, and how do you contain it?
-7. What is the main alternative, and what would make you choose it instead?
-8. What would you deliberately defer in version one?
+## 5. Cache hit ratio
 
-**Practical exercise.** Build a small version or simulation of the central mechanism using a language you know. Keep the first version local and understandable. Add input validation, tests, basic metrics and one injected failure. Record test setup, workload, results and limitations. Do not claim performance from an unrepeatable single run.
+`Hit ratio = Cache hits / (Cache hits + Cache misses)`
 
-**Assignment with answer guide.** Design the scenario in the problem statement. Your answer should include: requirements and assumptions; API or event contract; data model and invariants; architecture diagram; one worked capacity estimate; failure handling; observability; security/privacy concerns; and at least two alternatives. **Answer guide:** choose the simplest design that satisfies the stated constraints, state why it works, name its cost, and show a test that could falsify your assumptions. Exact technology choices are less important than the reasoning.
+If 1,000,000 reads have 900,000 hits, hit ratio is 90%. This does not mean latency is 90% lower. Measure hit latency, miss latency, origin load and bytes, and segment by key/tenant.
 
-**Chart to draw.** Create a chart relevant to the topic: offered load vs completed throughput; load vs p95/p99 latency; storage growth over time; cache hit ratio vs database QPS; replication lag; queue depth; cost per successful operation; or error-budget burn. Label axes, units, assumptions and the saturation/target point. A chart without units or workload assumptions is not evidence.
+## 6. Cache design questions
 
-**Follow-up challenge.** Re-design the same system for 10× traffic, then for a regional failure, then for a strict correctness requirement. Explain which components change and which do not. Finish with a 60-second summary: “The requirement is ____. I choose ____ because ____. The trade-off is ____. The main failure mode is ____. I would monitor ____ and evolve the design when ____.”
+- What is the source of truth?
+- What data can be stale, and for how long?
+- What is the cache key?
+- How is invalidation performed?
+- What happens if cache is unavailable?
+- What is the memory budget and eviction policy?
+- Can a hot key overwhelm the cache or origin?
 
-**Self-check.** [ ] I can explain the concept simply. [ ] I can draw the request/data flow. [ ] I can state the source of truth and invariants. [ ] I can estimate capacity with units. [ ] I can explain retries and partial failure. [ ] I can defend a trade-off and name a metric.
+## 7. Interview questions
+
+1. Why cache? Reduce latency and repeated work.
+2. Cache-aside vs read-through? In cache-aside the application coordinates loads; read-through hides loading behind the cache interface.
+3. Write-through vs write-back? Write-through updates backing store synchronously; write-back defers persistence and has greater durability complexity.
+4. Why write-around? Avoid filling cache with rarely-read writes.
+5. What is hit ratio? Fraction of lookups served by cache; it must be interpreted with latency and workload.
+6. What if cache fails? Fall back to origin only if origin can handle load; otherwise shed load or serve stale data according to product policy.
+
+## 8. Exercise and solution
+
+A catalog API reads the same product 50,000 times per minute and updates it twice per day. **Solution:** cache-aside with TTL and write-triggered invalidation is a reasonable baseline. For correctness-sensitive price/stock at checkout, revalidate against authoritative inventory/price service rather than trusting a possibly stale product cache.
 
 ## Further reading
-- [Google SRE Books](https://sre.google/books/)
-- [Amazon Builders' Library](https://aws.amazon.com/builders-library/)
-- [Microsoft Azure Architecture Center](https://learn.microsoft.com/azure/architecture/)
-- [Martin Fowler — Distributed Systems Patterns](https://martinfowler.com/articles/patterns-of-distributed-systems/)
-- [System Design Primer](https://github.com/donnemartin/system-design-primer)
-- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [Redis documentation](https://redis.io/docs/latest/)
+- [AWS caching strategies](https://aws.amazon.com/caching/)
+- *Designing Data-Intensive Applications*, chapter on derived data.
