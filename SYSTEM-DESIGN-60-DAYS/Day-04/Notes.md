@@ -1,141 +1,141 @@
-# Day 04 — Back-of-the-Envelope Estimation: Calculate Before You Design
+# Day 04 — Estimating Traffic, Storage, Bandwidth and Server Capacity
 
-> **Today's goal:** Learn how to estimate users, requests, storage, bandwidth, and server capacity before choosing an architecture. Every term and formula is explained from the beginning. You do not need advanced mathematics—only multiplication, division, and clear assumptions.
+> **Today's goal:** Learn how to estimate the size of a system before building it. We will start with the meaning of every term, understand why the calculation is needed, and then solve a complete example step by step.
 
-## 1. Why do system designers do calculations?
+## 1. Why do system designers estimate things?
 
-Imagine you are asked to design a photo-sharing application.
+Imagine you are asked to design Instagram for 10 million people.
 
-Before choosing servers or databases, you should ask:
-- How many people will use the application?
+Before choosing servers or databases, you need to answer some basic questions:
+
+- How many people will open the app every day?
+- How many requests will they send?
 - How many photos will they upload?
-- How many people will view those photos?
-- How large is each photo?
-- How much data will we store after one year?
-- How many requests will arrive at the busiest moment?
+- How much space will those photos need?
+- How much data will users download?
+- How many requests may arrive at the busiest moment?
 
-Why ask these questions?
+Why do these questions matter?
 
-Because a system used by 100 people can be designed very differently from a system used by 100 million people.
+Suppose you build a system that can handle 100 requests per second, but the actual traffic is 10,000 requests per second. The system will struggle.
 
-For a small app, one application server and one database might be enough. For a huge app, you may need many application servers, object storage, a CDN, database replicas, and data partitioning.
+Or suppose you plan 1 TB of storage, but users upload 100 TB of photos. The storage plan is not enough.
 
-**Back-of-the-envelope estimation** means doing quick calculations on paper to understand the approximate size of a system before building it.
+**Estimation** means making a reasonable approximation of the work and resources a system will need.
 
-It does not give an exact answer. It helps you avoid designs that are obviously too small, too expensive, or unnecessarily complicated.
+It is not a perfect prediction. It is a way to make informed design decisions before spending time and money building the system.
 
-## 2. First understand the basic words
+## 2. Understand the basic words first
 
-Before using formulas, let's understand the terms.
+Before doing calculations, learn these terms.
 
 ### 2.1 User
 
-A user is a person who uses the application. But "number of users" can mean different things.
-
-**Registered users:** Everyone who has created an account. Many may never use the app again.
-
-**Daily Active Users (DAU):** The number of different users who use the app in one day.
-
-**Monthly Active Users (MAU):** The number of different users who use the app during a month.
+A user is a person who uses the application. But not every registered user is active every day.
 
 Example:
-- 10 million people have registered.
-- 2 million people use the app today.
-- 7 million people used the app at least once this month.
+- 10 million people have accounts.
+- Only 2 million open the app today.
 
-Then:
-- Registered users = 10 million.
-- DAU = 2 million.
-- MAU = 7 million.
+There are 10 million registered users, but 2 million daily active users.
 
-For traffic estimates, DAU is often more useful than registered users because active users generate requests.
+### 2.2 DAU — Daily Active Users
 
-### 2.2 Request
-
-A request is one message from a client asking a server to do something.
-
-Examples:
-- Open the home page.
-- Fetch a product.
-- Load a profile picture.
-- Add an item to a cart.
-- Submit an order.
-
-One user action may create multiple requests. For example, opening a shopping home page might fetch banners, product lists, recommendations, and profile data separately.
-
-So do not assume one app opening equals one request.
-
-### 2.3 Requests per second (RPS) and queries per second (QPS)
-
-These describe how many operations happen in one second.
-
-- **RPS:** Requests per second.
-- **QPS:** Queries per second, often used for database or service queries.
-
-People sometimes use these terms loosely. Be clear about what you are counting.
+DAU means **Daily Active Users**: the number of distinct users who use the application in one day.
 
 Example:
-- A server receives 100 requests every second.
-- Its incoming request rate is 100 RPS.
+If 500,000 different people open your app today, DAU = 500,000.
 
-If each request causes 3 database queries, the database may receive around 300 queries per second, before considering caching or other effects.
+Why do we care? More active users usually mean more requests, more database reads, and more network traffic.
 
-### 2.4 Average traffic and peak traffic
+### 2.3 MAU — Monthly Active Users
 
-Traffic does not arrive evenly throughout the day.
+MAU means **Monthly Active Users**: the number of distinct users who use the application during a month.
 
-Imagine a food-delivery app:
-- Very few people order at 4 AM.
-- Many people order around lunch.
-- Many people order again around dinner.
+A person who opens the app every day is still counted once in that month's distinct-user count.
 
-**Average traffic** is the total work spread evenly across the time period.
+DAU and MAU are not the same:
+- DAU tells us about daily usage.
+- MAU tells us about monthly reach.
 
-**Peak traffic** is the busier rate reached during a high-traffic period.
+For capacity estimates, DAU is often useful because servers handle work every day.
 
-A service designed only for average traffic may fail during a sale or busy evening.
+### 2.4 Request
 
-### 2.5 Storage
-
-Storage is the amount of data the system must keep.
+A request is one message sent by a client to ask a server to do something.
 
 Examples:
-- User profile data.
-- Product details.
-- Order records.
-- Photos and videos.
-- Logs and analytics.
+- Load the home page.
+- Fetch a user's profile.
+- Search for a product.
+- Upload a photo.
+- Place an order.
 
-We usually estimate storage as bytes, KB, MB, GB, or TB.
+One user action on the screen may create several backend requests. Opening a home page might call separate APIs for profile, feed, notifications and recommendations.
 
-### 2.6 Bandwidth
+So do not assume one app open equals one server request.
 
-Bandwidth is the amount of data a network connection can carry in a period of time.
+### 2.5 RPS and QPS
 
-Think of a road:
-- A narrow road carries fewer cars at once.
-- A wide road can carry more cars at once.
+- **RPS** means Requests Per Second.
+- **QPS** means Queries Per Second.
 
-For a network, bandwidth is commonly measured in bits per second (bps), Mbps, or Gbps.
+People sometimes use these terms loosely. In an interview, define what you are counting.
 
-### 2.7 Concurrency
+For example:
+- 500 HTTP requests per second = 500 RPS.
+- 200 database queries per second = 200 database QPS.
 
-Concurrency means how many requests are being worked on at the same time.
+The important idea: these numbers tell us how much work arrives each second.
 
-Imagine a restaurant:
-- 20 customers are currently being served.
-- Another 10 are waiting.
-- The restaurant has 20 tables occupied.
+### 2.6 Average traffic and peak traffic
 
-The number being served at the same time is similar to concurrency.
+**Average traffic** is the average request rate over a period.
 
-A request that takes 2 seconds occupies resources longer than a request that takes 20 milliseconds. So slow requests can increase concurrency even if the number of new requests does not change.
+**Peak traffic** is the highest or near-highest rate during a busy period.
+
+Imagine a shopping app:
+- At 3 AM, only a few people use it.
+- At 8 PM, many people use it.
+- During a festival sale, even more people arrive together.
+
+If you design only for the daily average, the system may fail during the sale.
+
+### 2.7 Storage
+
+Storage is the amount of space needed to keep data.
+
+Examples:
+- User profile: a few KB.
+- Order record: perhaps 1–2 KB.
+- Photo: several MB.
+- Video: hundreds of MB or more.
+
+### 2.8 Bandwidth
+
+Bandwidth is the maximum amount of data a network connection can transfer per unit of time.
+
+Think of a water pipe:
+- A wider pipe can carry more water each second.
+- A network with more bandwidth can carry more data each second.
+
+Bandwidth is commonly measured in bits per second, such as Mbps or Gbps.
+
+### 2.9 Concurrency
+
+Concurrency means how many requests or tasks are in progress at the same time.
+
+Imagine 100 customers are currently being served or waiting for service. That is similar to 100 concurrent requests.
+
+A request that takes 2 seconds occupies resources longer than a request that takes 20 milliseconds. So concurrency depends on both incoming traffic and how long requests take.
+
+We will calculate it later in this chapter.
 
 ## 3. Learn the units before calculating
 
-These units are easy to mix up.
+Mixing units is one of the easiest ways to get a wrong answer.
 
-### Time units
+### 3.1 Time conversion
 
 | Unit | Equivalent |
 |---|---:|
@@ -144,663 +144,610 @@ These units are easy to mix up.
 | 1 day | 86,400 seconds |
 | 1 week | 604,800 seconds |
 | 30 days | 2,592,000 seconds |
-| 1 year (365 days) | 31,536,000 seconds |
+| 1 year (approx.) | 31,536,000 seconds |
 
-Why do we need seconds? Because server traffic is often measured per second, while user activity is described per day or month.
+Why do we need seconds? Servers receive and process requests continuously, so we often convert daily traffic into requests per second.
 
-### Data units
+### 3.2 Bits and bytes
 
-For the decimal units used in most network and storage estimates:
+A **bit** is the smallest unit of digital information: 0 or 1.
 
-| Unit | Bytes |
+A **byte** contains 8 bits.
+
+- b usually means bit.
+- B usually means byte.
+
+Examples:
+- Mbps = megabits per second.
+- MB/s = megabytes per second.
+
+To convert megabytes per second to megabits per second, multiply by 8.
+
+Example:
+5 MB/s × 8 = 40 Mbps.
+
+### 3.3 KB, MB, GB and TB
+
+For quick interview estimates, people often use decimal units:
+
+| Unit | Approximate decimal size |
 |---|---:|
 | 1 KB | 1,000 bytes |
 | 1 MB | 1,000 KB |
 | 1 GB | 1,000 MB |
 | 1 TB | 1,000 GB |
 
-Computing systems sometimes use binary units (KiB, MiB, GiB), where each step is 1,024 rather than 1,000. For interview estimates, state which convention you are using. The difference is usually not important for a rough estimate, but it matters in precise capacity planning.
+Computers and operating systems may also use binary units:
+- 1 KiB = 1,024 bytes.
+- 1 MiB = 1,024 KiB.
+- 1 GiB = 1,024 MiB.
 
-### Bits versus bytes
+In interviews, state which convention you use. For rough estimates, decimal units are usually easier.
 
-This is a very common mistake.
+## 4. Calculate daily requests and average RPS
 
-- Small **b** means bit.
-- Capital **B** means byte.
-- 1 byte = 8 bits.
+Now that we understand users and requests, let's calculate traffic.
 
-So:
-- 8 Mbps = 1 MB/s, approximately.
-- 100 MB/s = 800 Mbps, approximately.
-
-Storage is commonly discussed in bytes. Network bandwidth is commonly discussed in bits per second.
-
-## 4. A simple estimation method
-
-Use the same process for most system-design questions:
-
-1. Write down what the system does.
-2. Identify the users and their activity.
-3. Make assumptions where the question gives no numbers.
-4. Calculate average traffic.
-5. Estimate peak traffic.
-6. Calculate storage and bandwidth.
-7. Estimate concurrency and server capacity.
-8. Add room for growth and failures.
-9. Check whether the numbers make sense.
-
-**Important:** Say your assumptions out loud. An interviewer is interested in your reasoning, not just the final number.
-
-## 5. Calculation 1: how many requests arrive each second?
-
-Let's use a shopping application.
+### Example: a shopping application
 
 Assume:
-- 1 million daily active users.
-- Each user makes 20 API requests per day.
+- 1,000,000 DAU.
+- Each active user makes 20 backend requests per day.
 
-### Step 1: Calculate total requests per day
+**Step 1: Calculate requests per day**
 
-1,000,000 users × 20 requests/user/day
+Number of users × requests per user per day
 
-= 20,000,000 requests/day.
+= 1,000,000 × 20
 
-That is 20 million requests each day.
+= 20,000,000 requests per day.
 
-### Step 2: Convert one day into seconds
+**Step 2: Convert one day into seconds**
 
-1 day = 86,400 seconds.
+One day = 24 × 60 × 60 = 86,400 seconds.
 
-### Step 3: Divide daily requests by seconds per day
+**Step 3: Calculate average RPS**
 
-20,000,000 ÷ 86,400
+Requests per day ÷ seconds per day
+
+= 20,000,000 ÷ 86,400
 
 ≈ 231 requests per second.
 
-So average traffic is approximately 231 RPS.
+So the application receives about 231 requests per second on average.
 
 ~~~mermaid
 flowchart TD
   A["1 million daily active users"] --> B["20 requests per user per day"]
-  B --> C["20 million requests each day"]
+  B --> C["20 million requests per day"]
   C --> D["Divide by 86,400 seconds"]
-  D --> E["About 231 requests per second"]
+  D --> E["About 231 average requests/second"]
 ~~~
 
-### Why do we divide by 86,400?
+### Important: average is not peak
 
-We know how many requests happen during a full day. But we want to know how many happen in one second on average.
+Suppose requests are not evenly distributed. During a sale, traffic may become 5 times the average.
 
-Dividing the daily total by the number of seconds spreads those requests evenly across the day.
+Peak RPS = Average RPS × Peak factor
 
-This is an average. Real traffic is not evenly spread.
+= 231 × 5
 
-## 6. Calculation 2: estimate peak traffic
+= 1,155 RPS.
 
-Suppose the shopping app receives more traffic in the evening.
+The factor 5 is an assumption, not a universal rule. In a real design, use traffic history, product launch plans, expected campaigns, and load tests.
 
-We assume peak traffic is 5 times the daily average.
+## 5. Read traffic and write traffic
 
-Average RPS = 231.
+Not all requests do the same work.
 
-Peak RPS = 231 × 5 = 1,155 RPS.
+A **read** request gets existing data:
+- View product details.
+- Read a profile.
+- Open an old message.
 
-So we plan for roughly 1,155 requests per second during the busy period.
+A **write** request changes or creates data:
+- Place an order.
+- Send a message.
+- Upload a photo.
+- Update an address.
 
-### Where did the factor 5 come from?
+The **read/write ratio** tells us how much traffic is reading compared with writing.
 
-It is an assumption, not a universal rule. The peak factor should ideally come from real traffic measurements or product expectations.
+Example:
+Suppose 90% of requests are reads and 10% are writes.
 
-In an interview, say:
-
-"I do not have the actual traffic curve, so I will assume peak traffic is five times average. I can revise this if we learn more."
-
-That is better than pretending the number is exact.
-
-### What if peak traffic is 10 times average?
-
-231 × 10 = 2,310 RPS.
-
-This shows why assumptions matter. A different peak factor changes the capacity plan.
-
-## 7. Calculation 3: read traffic versus write traffic
-
-Not every request does the same kind of work.
-
-**Read request:** Gets existing information. Example: open a product page.
-
-**Write request:** Changes or creates information. Example: place an order.
-
-A system's read/write ratio tells us how much traffic is reading compared with writing.
-
-Suppose:
-- Total traffic = 1,000 requests/second.
-- 90% are reads.
-- 10% are writes.
-
-Read RPS = 1,000 × 0.90 = 900.
-
-Write RPS = 1,000 × 0.10 = 100.
+If total traffic is 1,000 RPS:
+- Read traffic = 1,000 × 90% = 900 read RPS.
+- Write traffic = 1,000 × 10% = 100 write RPS.
 
 Why does this matter?
+- Reads can sometimes be served from caches or read replicas.
+- Writes often need stronger coordination to keep data correct.
+- A database may handle reads and writes at different rates.
 
-Reads and writes can stress a database differently. A read-heavy application may benefit from caching and read replicas. A write-heavy application may need a database and data model designed for high write volume.
+~~~mermaid
+flowchart TD
+  A["1,000 total requests/second"] --> B["90% reads"]
+  A --> C["10% writes"]
+  B --> D["900 read requests/second"]
+  C --> E["100 write requests/second"]
+~~~
 
-Do not add these technologies automatically. First estimate the traffic and find the bottleneck.
+Do not assume every system is 90/10. A chat system, analytics pipeline and payment service can have very different traffic patterns.
 
-## 8. Calculation 4: how much storage do we need?
+## 6. Calculate peak traffic with headroom
 
-Let's build a photo-sharing application.
+A system should not be designed to run at 100% capacity all the time.
+
+**Headroom** means extra capacity kept available for unexpected traffic, slow requests, failures, and growth.
+
+Example:
+- Expected peak = 1,000 RPS.
+- We want to use no more than 70% of the tested safe capacity.
+
+Required tested capacity = 1,000 ÷ 0.70 ≈ 1,429 RPS.
+
+Why divide by 0.70? Because 1,000 requests should represent 70% of the total capacity.
+
+This does not mean every system must use 70%. It is an example assumption. The right headroom depends on traffic spikes, failure tolerance, cost and how quickly new capacity can be added.
+
+## 7. Estimate storage: how much data will we save?
+
+Let's understand storage estimation with a photo application.
 
 Assume:
-- 100,000 photos uploaded every day.
-- Average photo size = 2 MB.
+- 100,000 photos are uploaded each day.
+- Each photo is 2 MB on average.
 
-### Step 1: Calculate daily storage
+**Step 1: Calculate daily storage**
 
-100,000 photos × 2 MB/photo
-
-= 200,000 MB per day.
+100,000 × 2 MB = 200,000 MB.
 
 Using decimal units:
 
 200,000 MB ÷ 1,000 = 200 GB per day.
 
-### Step 2: Calculate yearly storage
+**Step 2: Calculate yearly storage**
 
-200 GB/day × 365 days
+200 GB × 365 = 73,000 GB.
 
-= 73,000 GB/year
+73,000 GB ÷ 1,000 = 73 TB per year.
 
-= about 73 TB/year.
-
-This is the size of the original uploaded photos only.
+So we need about 73 TB for one year of original photo uploads, before considering extra copies and overhead.
 
 ~~~mermaid
 flowchart TD
   A["100,000 photos per day"] --> B["2 MB per photo"]
   B --> C["200,000 MB per day"]
-  C --> D["About 200 GB per day"]
+  C --> D["200 GB per day"]
   D --> E["Multiply by 365 days"]
-  E --> F["About 73 TB per year"]
+  E --> F["73 TB per year"]
 ~~~
 
-### Step 3: Include other copies and files
+### What is raw storage?
 
-A photo service may also create:
-- Small thumbnails.
-- Medium-sized previews.
-- Different formats for different devices.
+Raw storage is the size of the original data only.
+
+A real system may need more storage for:
+- Thumbnails and resized images.
+- Replicas (extra copies on other machines).
 - Backups.
-- Replicas for availability.
-- Metadata such as owner, upload time and privacy settings.
-
-If the system stores three full copies of the original photo data, then:
-
-73 TB × 3 = 219 TB per year.
-
-But be careful: three copies is an assumption. A thumbnail is not another full-size copy. State exactly what is included.
+- Metadata and indexes.
+- Temporary uploads.
+- Logs.
 
 ### What is replication?
 
-Replication means keeping additional copies of data on other machines or locations.
+Replication means keeping additional copies of data, often on different machines, to improve availability or support more reads.
 
-Why?
-- If one storage machine fails, another copy may still exist.
-- Data can be served closer to users.
-- It can improve availability and sometimes read capacity.
+Suppose you keep 3 copies of the 73 TB data:
 
-Replication increases storage cost. We will study it in a later database chapter.
+73 TB × 3 = 219 TB.
 
-## 9. Calculation 5: estimate database storage
+This is a rough storage estimate for those three full copies. Real replication overhead depends on the storage design and whether all data is copied.
 
-Suppose an online store creates 1 million orders per day.
+### What is backup?
 
-Assume one order record uses approximately 1 KB for its basic stored fields.
+A backup is a separate copy used to recover data after accidental deletion, corruption or another disaster.
+
+A replica is not automatically a backup. If someone accidentally deletes data, that deletion may also reach the replicas. Backups should have recovery and retention policies.
+
+## 8. Estimate database storage
+
+Not every record is a photo. Let's estimate order records.
+
+Assume:
+- 1 million orders are created each day.
+- Each order record uses 1 KB of data.
 
 Daily raw data:
 
-1,000,000 × 1 KB = 1,000,000 KB.
+1,000,000 × 1 KB = 1,000,000 KB ≈ 1 GB/day.
 
-Using decimal units, that is about 1 GB per day.
+Yearly raw data:
 
-For one year:
+1 GB × 365 = 365 GB/year.
 
-1 GB × 365 = 365 GB.
-
-Is the actual database disk usage exactly 365 GB? No.
-
-The database also stores:
-- Indexes, which help find rows quickly.
+But a database also needs space for:
+- Indexes, which help find records quickly.
 - Transaction logs, which help recover changes.
-- Extra metadata.
-- Replicas or backups, depending on architecture.
+- Replicas.
+- Extra columns and metadata.
+- Backups.
 
-If indexes add an estimated 30% overhead, one rough estimate becomes:
+So 365 GB is a starting estimate, not the full disk requirement.
 
-365 GB × 1.30 = 474.5 GB.
+## 9. Estimate bandwidth: how much data travels?
 
-This is still only an estimate. Measure actual row sizes and index sizes when building the real system.
+Storage tells us how much data is saved. Bandwidth tells us how much data moves through the network.
 
-## 10. Calculation 6: estimate bandwidth
-
-Let's understand bandwidth with an image-download example.
-
-Assume:
+Suppose:
 - 1,000 users download an image every second.
 - Each image is 5 MB.
 
-### Step 1: Calculate data sent each second
+Data sent every second:
 
-1,000 × 5 MB = 5,000 MB/s.
+1,000 × 5 MB = 5,000 MB/s = 5 GB/s.
 
-That is 5 GB/s.
+Convert to bits:
 
-### Step 2: Convert bytes into bits
+5 GB/s × 8 = 40 Gbps.
 
-Network bandwidth is commonly measured in bits per second.
+So the outgoing traffic is about 40 gigabits per second, ignoring protocol overhead.
 
-1 byte = 8 bits.
+That is a very large amount of traffic.
 
-5 GB/s × 8 = 40 Gbit/s.
+### How can we reduce bandwidth?
 
-So the system needs to deliver roughly 40 gigabits every second for this traffic assumption.
+- Resize images so mobile users do not download huge originals.
+- Compress images and videos.
+- Use a CDN to serve content closer to users.
+- Cache content that does not change often.
+- Avoid sending fields or files the client does not need.
 
-That is a large amount of network traffic.
+## 10. What is a CDN and why does it help?
 
-### How can we reduce the load on the main server?
+A CDN (Content Delivery Network) is a group of servers placed in different geographic locations. It stores copies of content such as images, videos, CSS and JavaScript files.
 
-- Resize images so mobile devices do not download huge originals.
-- Compress images where appropriate.
-- Use a CDN to serve copies closer to users.
-- Cache images so repeated downloads do not always reach the origin server.
+Imagine your main server is in India and a user is in Europe. Downloading every image from India may be slower and use the main server's network.
 
-A CDN and caching will be explained in later chapters. For now, understand that bandwidth estimates can influence architecture choices.
+A CDN may keep a copy closer to the European user.
 
-## 11. Calculation 7: estimate concurrency
+~~~mermaid
+flowchart TD
+  U1["User in India"] --> CDN1["Nearby CDN server"]
+  U2["User in Europe"] --> CDN2["Nearby CDN server"]
+  CDN1 --> O["Origin server"]
+  CDN2 --> O
+  O --> D["Original content storage"]
+~~~
 
-We learned in Day 03 that latency is the time a request takes.
+The CDN can serve a cached copy when available. If it does not have the content, it may fetch it from the original server (called the **origin**) and then cache it.
 
-Now connect that to concurrency.
+A CDN does not help every kind of data. Private or frequently changing content needs careful cache rules.
 
-**Requests in progress** are requests that have started but have not finished yet.
+## 11. Estimate concurrency: how many requests are in progress?
 
-Imagine:
-- 100 requests arrive every second.
-- Each request takes 0.5 seconds to finish.
+Now let's connect traffic to the number of requests being handled at the same time.
 
-At any moment, some requests are still being processed while new ones arrive.
+First, understand the words:
+- **Arrival rate:** how many requests arrive each second.
+- **Response time:** how long one request takes from start to finish.
+- **In progress:** a request has started but has not finished yet.
+
+A request may be:
+- Running CPU code.
+- Waiting for a database.
+- Waiting for another service.
+- Waiting for network data.
+
+Even while waiting, it may occupy a connection, memory or other resource.
 
 A useful relationship is:
 
-**Average concurrency = Arrival rate × Average time in the system**
+**Average concurrency = Average requests per second × Average response time in seconds**
 
-Here:
-- Arrival rate = 100 requests/second.
-- Average time = 0.5 seconds.
+### Example
 
-Average concurrency = 100 × 0.5 = 50 requests in progress.
+Assume:
+- 200 requests arrive each second.
+- Each request takes 0.5 seconds on average.
 
-### Another example
+Average concurrency = 200 × 0.5 = 100 requests in progress.
 
-Suppose traffic stays at 100 requests/second, but the database becomes slow. Average request time rises to 2 seconds.
+Now imagine the database becomes slow and response time rises to 2 seconds.
 
-Concurrency = 100 × 2 = 200 requests in progress.
+Average concurrency = 200 × 2 = 400 requests in progress.
 
-Traffic did not increase, but four times as many requests are now in progress.
+Incoming traffic has not changed, but four times as many requests are now in progress.
 
-Why does that matter?
-- More memory may be used.
-- More worker threads may be occupied.
-- More database connections may remain busy.
-- Requests may wait longer, creating even more pressure.
+This is why slow databases can cause worker pools, memory and connection pools to fill up.
 
-This relationship is known as **Little's Law** in queueing theory. You do not need to memorize the name to use the idea.
+## 12. Estimate server count
 
-~~~mermaid
-flowchart TD
-  A["100 requests arrive each second"] --> B["Average request time: 0.5 seconds"]
-  B --> C["About 50 requests in progress"]
-  D["Same 100 requests per second"] --> E["Request time rises to 2 seconds"]
-  E --> F["About 200 requests in progress"]
-~~~
+Suppose a load test shows that one application server can safely handle 250 requests per second for your actual workload.
 
-The calculation assumes a stable average flow over the measurement period. Real systems have bursts, queues and changing response times, so use it as an estimate.
+Expected peak traffic = 1,000 RPS.
 
-## 12. Calculation 8: estimate how many application servers are needed
+Simple server estimate:
 
-Suppose a load test shows that one application server can safely handle 200 requests per second while meeting your latency target.
+1,000 ÷ 250 = 4 servers.
 
-Your estimated peak traffic is 1,000 requests per second.
+But using exactly four servers means all four may need to run at their tested limit. We may want spare capacity.
 
-Minimum servers based only on that test:
+Suppose we want to keep each server at no more than 70% of its tested safe capacity:
 
-1,000 ÷ 200 = 5 servers.
+Effective capacity per server = 250 × 0.70 = 175 RPS.
 
-Should you run exactly five? Usually not.
+Required servers = 1,000 ÷ 175 ≈ 5.72.
 
-Why?
-- Traffic can exceed the estimate.
-- One server may fail.
-- Server capacity can vary with request complexity.
-- CPU and memory need spare capacity.
-- Deployments may temporarily remove servers.
+Round up: 6 servers.
 
-Suppose you want 30% spare capacity. One simple planning estimate is:
+This is still a simplified estimate. Also consider:
+- What if one server fails?
+- Does traffic arrive evenly?
+- Are requests equally expensive?
+- Is the database able to handle the combined traffic?
+- Does the test match production behavior?
 
-Required capacity = peak traffic ÷ target utilization.
+A good capacity plan includes load testing and failure testing.
 
-If target utilization is 70%:
+## 13. Complete example: estimate a URL shortener
 
-1,000 ÷ 0.70 = 1,429 requests/second of installed capacity.
+Let's combine the ideas.
 
-If each server safely handles 200 RPS:
+Assumptions:
+- 10 million daily active users.
+- Each user opens 10 short links per day.
+- Each user creates 1 short link per day.
+- Each saved mapping uses 500 bytes before database overhead.
+- Peak traffic is 6 times average.
+- 90% of requests are redirects (reads) and 10% are link creations (writes).
 
-1,429 ÷ 200 = 7.15.
+### Step 1: Daily requests
 
-Round up to 8 servers.
+Redirect requests:
+10 million × 10 = 100 million redirects/day.
 
-This is a planning estimate, not a guarantee. You must load-test the real application and include failure scenarios. For example, test whether the remaining seven servers can handle the traffic if one of eight fails.
+Create requests:
+10 million × 1 = 10 million creates/day.
 
-## 13. Complete worked example: estimate a URL shortener
+Total:
+110 million requests/day.
 
-Now combine the concepts.
+### Step 2: Average RPS
 
-Imagine an interviewer asks:
+110,000,000 ÷ 86,400 ≈ 1,273 RPS.
 
-"Design a URL-shortening service like Bitly. Estimate its traffic and storage."
+### Step 3: Peak RPS
 
-We will make assumptions. These are example numbers, not claims about a real service.
+1,273 × 6 ≈ 7,638 RPS.
 
-### Step 1: State assumptions
+### Step 4: Read and write traffic
 
-- 10 million new short links are created each month.
-- 100 million redirects happen each month.
-- Each saved link record uses about 500 bytes before database overhead.
-- We keep links for one year.
-- Peak redirect traffic is 10 times average.
+Using the actual operation counts:
+- Redirect reads = 100 million/day.
+- Link creations = 10 million/day.
 
-### Step 2: Estimate link creation traffic
+Average redirect RPS:
+100,000,000 ÷ 86,400 ≈ 1,157 RPS.
 
-There are 2,592,000 seconds in 30 days.
+Average create RPS:
+10,000,000 ÷ 86,400 ≈ 116 RPS.
 
-10,000,000 ÷ 2,592,000
+### Step 5: Storage growth
 
-≈ 3.86 new links per second on average.
+10 million new links/day × 500 bytes = 5 billion bytes/day.
 
-### Step 3: Estimate redirect traffic
+Using decimal units:
+5 billion bytes ≈ 5 GB/day.
 
-100,000,000 ÷ 2,592,000
+Yearly raw mapping data:
+5 GB × 365 = 1,825 GB ≈ 1.825 TB/year.
 
-≈ 38.6 redirects per second on average.
+Indexes, replication, backups and metadata add more.
 
-Peak redirects:
+### Step 6: Why these numbers matter
 
-38.6 × 10 ≈ 386 redirects per second.
-
-The system is read-heavy: redirects are much more frequent than link creation.
-
-### Step 4: Estimate storage
-
-10 million links per month × 12 months
-
-= 120 million links per year.
-
-120 million × 500 bytes
-
-= 60 billion bytes
-
-≈ 60 GB of raw mapping data per year.
-
-Indexes, metadata, replicas and backups increase this requirement.
-
-### Step 5: What does this tell us about the design?
-
-- Redirect traffic is much higher than creation traffic.
-- The redirect lookup should be fast.
-- Popular links may be requested repeatedly, so caching may help.
-- The database must store mappings durably.
-- The service should be tested for the expected peak redirect rate.
-- We should not choose sharding or a complex distributed database without evidence that a simpler database cannot meet the requirements.
+This system has many more redirects than creations. That suggests:
+- Redirect lookup speed matters a lot.
+- A cache may help for popular short links.
+- The database must handle new link writes correctly.
+- Peak traffic must be tested, not just average traffic.
 
 ~~~mermaid
 flowchart TD
-  A["10 million links created per month"] --> B["3.86 creates per second average"]
-  C["100 million redirects per month"] --> D["38.6 redirects per second average"]
-  D --> E["10x peak assumption"]
-  E --> F["386 peak redirects per second"]
-  A --> G["120 million links per year"]
-  G --> H["About 60 GB raw mapping data"]
+  A["10 million DAU"] --> B["10 redirects + 1 creation per user"]
+  B --> C["110 million requests/day"]
+  C --> D["1,273 average RPS"]
+  D --> E["7,638 peak RPS at 6x"]
+  B --> F["10 million new mappings/day"]
+  F --> G["About 5 GB raw storage/day"]
 ~~~
 
-## 14. How estimates help choose architecture
+## 14. A small Python calculator
 
-Estimates do not directly tell you "Use Kafka" or "Use Cassandra." They tell you what problems to investigate.
+Use this code to experiment with your own assumptions.
 
-| What you estimate | What it helps you decide |
-|---|---|
-| High application RPS | Number and size of application instances |
-| High peak traffic | Spare capacity and autoscaling plan |
-| Many reads of the same data | Whether a cache may help |
-| Large file storage | Whether object storage is suitable |
-| High network bandwidth | Whether CDN, compression or resizing is needed |
-| Large write volume | Database write capacity and partitioning needs |
-| Large concurrency | Worker limits, connection pools and queue management |
-| Long retention period | Storage growth and data deletion policy |
+~~~python
+SECONDS_PER_DAY = 24 * 60 * 60
 
-A good design starts with the simplest architecture that meets the estimated needs. Add complexity only when a requirement or measurement justifies it.
+def estimate_traffic(daily_users, requests_per_user, peak_factor):
+    daily_requests = daily_users * requests_per_user
+    average_rps = daily_requests / SECONDS_PER_DAY
+    peak_rps = average_rps * peak_factor
+    return daily_requests, average_rps, peak_rps
 
-## 15. Common mistakes to avoid
+def estimate_storage(records_per_day, bytes_per_record, days):
+    daily_bytes = records_per_day * bytes_per_record
+    total_bytes = daily_bytes * days
+    return daily_bytes, total_bytes
 
-1. **Using registered users as active users.** Not every registered user makes requests every day.
-2. **Assuming one user action equals one request.** A screen can trigger many API calls.
+daily, average, peak = estimate_traffic(
+    daily_users=1_000_000,
+    requests_per_user=20,
+    peak_factor=5
+)
+
+print("Requests per day:", daily)
+print("Average RPS:", round(average, 2))
+print("Peak RPS:", round(peak, 2))
+
+daily_bytes, yearly_bytes = estimate_storage(
+    records_per_day=100_000,
+    bytes_per_record=2_000_000,
+    days=365
+)
+
+print("Daily storage in GB:", daily_bytes / 1_000_000_000)
+print("Yearly storage in TB:", yearly_bytes / 1_000_000_000_000)
+~~~
+
+Try changing:
+- Daily active users.
+- Requests per user.
+- Peak factor.
+- File size.
+- Number of records created per day.
+
+Observe how the output changes.
+
+## 15. Common estimation mistakes
+
+1. **Using registered users instead of active users.** Not every registered user is active each day.
+2. **Assuming one screen equals one request.** One screen can trigger many API calls.
 3. **Using average traffic as peak traffic.** Busy periods can be much higher.
-4. **Mixing MB and Mb.** Remember that one byte is eight bits.
-5. **Ignoring retention.** Data kept for five years needs more storage than data kept for 30 days.
-6. **Ignoring replicas and indexes.** Raw application data is not the entire storage requirement.
-7. **Treating assumptions as facts.** Say which values are estimated.
-8. **Adding huge safety factors without explanation.** Explain the desired headroom and failure scenario.
-9. **Choosing technology from one number.** Validate with real workloads and benchmarks.
+4. **Mixing bits and bytes.** Remember 1 byte = 8 bits.
+5. **Forgetting indexes and replicas.** Raw data is not the full database size.
+6. **Treating replicas as backups.** Replicas may also copy accidental deletions.
+7. **Assuming all requests cost the same.** Searching, uploading and reading a small profile have different costs.
+8. **Assuming all servers have the same capacity.** Measure the real workload.
+9. **Ignoring failure capacity.** The design may need to continue if one server or zone fails.
+10. **Presenting assumptions as facts.** Clearly say which values are assumptions.
 
-## 16. Interview method: how to explain your estimate
+## 16. Interview questions with detailed answers
 
-When the interviewer asks you to estimate a system, use this speaking pattern:
+**Q1. What is DAU?**  
+Daily Active Users: the number of distinct people who use the application in one day. We use it to estimate daily workload.
 
-1. "I will first define the assumptions."
-2. "I will estimate active users and actions per user."
-3. "I will convert daily requests into average requests per second."
-4. "I will estimate peak traffic separately."
-5. "I will calculate read and write traffic."
-6. "I will estimate storage growth and retention."
-7. "I will estimate bandwidth and concurrency if they affect the design."
-8. "I will use these numbers to identify likely bottlenecks and choose a simple initial architecture."
+**Q2. What is the difference between RPS and QPS?**  
+RPS usually counts incoming requests per second. QPS usually counts queries per second, often database queries. Always clarify what is being counted.
 
-Show your calculation. Keep the units next to the numbers. If the interviewer changes an assumption, update the calculation instead of starting over.
+**Q3. How do you calculate average RPS from daily users?**  
+Multiply daily active users by requests per user per day. Divide the result by 86,400 seconds.
 
-## 17. Interview questions with detailed answers
+**Q4. Why do we estimate peak RPS?**  
+Traffic is uneven. A service must handle busy periods such as sales, events or product launches.
 
-**Q1. What is back-of-the-envelope estimation?**  
-It is a quick way to estimate traffic, storage, bandwidth, and capacity using simple assumptions and arithmetic. It helps identify the scale of a system before detailed design.
+**Q5. What is a read/write ratio?**  
+It describes how much of the workload reads existing data compared with changing or creating data. It helps us reason about database design and caching.
 
-**Q2. What is DAU?**  
-Daily Active Users: the number of distinct users who use the product on a particular day.
+**Q6. How do you estimate storage?**  
+Multiply the number of records created by the average size of each record, then multiply by the retention period. Add room for indexes, replicas, backups and metadata.
 
-**Q3. What is the difference between DAU and registered users?**  
-Registered users include everyone with an account. DAU counts only users active on a given day. DAU is usually more useful for estimating daily traffic.
+**Q7. What is the difference between storage and bandwidth?**  
+Storage is how much data is kept. Bandwidth is how much data can travel through a network per unit of time.
 
-**Q4. What is RPS?**  
-Requests per second: the number of requests received or handled each second. Always say whether you mean incoming requests, successful requests, or another measured count.
+**Q8. Why do we multiply by 8 when converting MB/s to Mbps?**  
+Because one byte contains eight bits.
 
-**Q5. Why calculate peak RPS?**  
-Traffic is not evenly distributed. A system can handle the daily average but fail during a busy period. Peak estimates help plan capacity and headroom.
+**Q9. How do you estimate concurrency?**  
+Multiply the average request arrival rate by average time spent in the system, using seconds for time.
 
-**Q6. What is a read-heavy system?**  
-A system where read operations happen much more often than write operations. A product catalogue or URL redirect service may be read-heavy.
+**Q10. How do you estimate the number of application servers?**  
+Measure how many requests one server can safely handle for the real workload. Divide expected peak traffic by safe per-server capacity and round up. Add capacity for failures and headroom.
 
-**Q7. Why estimate storage over time?**  
-Data accumulates. The system must have enough capacity for the retention period, not just the first day.
-
-**Q8. What is the difference between storage and bandwidth?**  
-Storage is how much data is kept. Bandwidth is how much data can be transferred per second.
-
-**Q9. Why do we multiply bytes by eight for network calculations?**  
-Network rates are commonly expressed in bits per second, while file sizes are commonly expressed in bytes. One byte contains eight bits.
-
-**Q10. What is concurrency?**  
-The number of requests or tasks in progress at the same time. It is affected by both incoming request rate and how long each request takes.
-
-**Q11. If request rate stays constant but latency increases, what happens to concurrency?**  
-Average concurrency increases. More requests remain in progress because each one takes longer to finish.
-
-**Q12. How do you estimate the number of servers?**  
-Measure how much traffic one server can handle while meeting latency and error targets. Divide the required peak capacity by that safe per-server capacity, then include headroom and failure scenarios.
-
-## 18. Exercises with fully worked solutions
+## 17. Exercises with complete solutions
 
 ### Exercise 1: Calculate average RPS
 
-**Question:** A video application has 2 million DAU. Each active user makes 15 API requests per day. Estimate average RPS.
+An application has 2 million DAU. Each active user makes 10 backend requests per day.
 
 **Solution:**
 
-Daily requests = 2,000,000 × 15
+Daily requests = 2,000,000 × 10 = 20,000,000.
 
-= 30,000,000 requests/day.
-
-Seconds per day = 86,400.
-
-Average RPS = 30,000,000 ÷ 86,400
-
-≈ 347.2 RPS.
-
-Answer: about 347 requests per second on average.
+Average RPS = 20,000,000 ÷ 86,400 ≈ 231.5 RPS.
 
 ### Exercise 2: Calculate peak RPS
 
-**Question:** Average traffic is 347 RPS. Assume peak traffic is 4 times average.
+Average traffic is 231.5 RPS. Assume peak traffic is 4 times average.
 
 **Solution:**
 
-Peak RPS = 347 × 4
+Peak RPS = 231.5 × 4 = 926 RPS approximately.
 
-= 1,388 RPS.
+### Exercise 3: Calculate photo storage
 
-Answer: about 1,388 requests per second.
-
-### Exercise 3: Split reads and writes
-
-**Question:** A service receives 2,000 requests per second. 80% are reads and 20% are writes. Calculate each rate.
+50,000 photos are uploaded each day. Each photo is 4 MB. Estimate storage for 30 days.
 
 **Solution:**
 
-Read RPS = 2,000 × 0.80 = 1,600.
+Daily storage = 50,000 × 4 MB = 200,000 MB = 200 GB.
 
-Write RPS = 2,000 × 0.20 = 400.
+30-day storage = 200 × 30 = 6,000 GB = 6 TB.
 
-Answer: 1,600 reads/second and 400 writes/second.
+This is raw original-photo storage. Thumbnails, replicas and backups add more.
 
-### Exercise 4: Calculate photo storage
+### Exercise 4: Calculate bandwidth
 
-**Question:** 50,000 photos are uploaded each day. Each photo is 4 MB. Estimate storage per day and per year.
-
-**Solution:**
-
-Daily storage = 50,000 × 4 MB
-
-= 200,000 MB
-
-= about 200 GB/day.
-
-Yearly storage = 200 × 365
-
-= about 73,000 GB
-
-= about 73 TB/year.
-
-This excludes replicas, thumbnails, metadata and backups.
-
-### Exercise 5: Calculate bandwidth
-
-**Question:** 500 users download a 2 MB image every second. Estimate bandwidth in Gbit/s.
+A service sends 200 images per second. Each image is 2 MB. Estimate bandwidth in Mbps.
 
 **Solution:**
 
-Data per second = 500 × 2 MB = 1,000 MB/s.
+Data per second = 200 × 2 MB = 400 MB/s.
 
-That is about 1 GB/s.
+Convert bytes to bits: 400 × 8 = 3,200 Mbps = 3.2 Gbps.
 
-Convert bytes to bits: 1 × 8 = 8 Gbit/s.
+This ignores protocol overhead.
 
-Answer: about 8 Gbit/s.
+### Exercise 5: Calculate concurrency
 
-### Exercise 6: Calculate concurrency
-
-**Question:** A service receives 250 requests per second. Average request time is 0.4 seconds. Estimate average concurrency.
+A service receives 500 requests per second. Average response time is 0.2 seconds.
 
 **Solution:**
 
-Concurrency = 250 × 0.4 = 100.
+Average concurrency = 500 × 0.2 = 100 requests in progress.
 
-Answer: about 100 requests in progress on average.
+### Exercise 6: Estimate server count
 
-### Exercise 7: Estimate database storage
-
-**Question:** A system stores 500,000 records per day. Each record is 2 KB. Estimate raw storage for one year.
+Peak traffic is 1,200 RPS. One server safely handles 200 RPS. We want to use no more than 80% of that capacity.
 
 **Solution:**
 
-Daily storage = 500,000 × 2 KB = 1,000,000 KB.
+Effective capacity per server = 200 × 0.8 = 160 RPS.
 
-Using decimal units, this is about 1 GB/day.
+Server count = 1,200 ÷ 160 = 7.5.
 
-Yearly storage = 1 × 365 = 365 GB.
+Round up to 8 servers. If the service must survive one server failure without exceeding the target utilization, plan for at least 9 under this simplified model.
 
-This is raw data only. Indexes, logs, replicas and backups add more.
+### Exercise 7: Estimate database growth
 
-### Exercise 8: Estimate server count
-
-**Question:** Peak traffic is 1,200 RPS. One application server safely handles 150 RPS. Estimate the number of servers with no extra headroom first.
+A system creates 500,000 order records each day. Each raw record is 2 KB. Estimate raw data for one year.
 
 **Solution:**
 
-1,200 ÷ 150 = 8 servers.
+Daily storage = 500,000 × 2 KB = 1,000,000 KB ≈ 1 GB/day.
 
-This is the mathematical minimum based on the test. A real design should add capacity for traffic variation, deployments and server failure.
+Yearly storage = 1 GB × 365 = about 365 GB.
 
-### Exercise 9: Include target utilization
+Add indexes, logs, replicas and backups for a real capacity plan.
 
-**Question:** Peak traffic is 1,200 RPS. You want servers to run at no more than 75% of tested capacity. Each server can handle 150 RPS at full tested capacity. How many servers do you plan for?
+## 18. What you should be able to do before moving on
 
-**Solution:**
+- Explain DAU and MAU.
+- Explain what one backend request means.
+- Calculate daily requests and average RPS.
+- Explain why peak RPS is different from average RPS.
+- Calculate read and write traffic.
+- Estimate raw storage growth.
+- Explain replication and backups.
+- Calculate bandwidth and convert MB/s to Mbps.
+- Calculate average concurrency.
+- Estimate server count using measured capacity and headroom.
 
-Required installed capacity = 1,200 ÷ 0.75
+## 19. Chapter recap
 
-= 1,600 RPS.
+System design estimates begin with clear assumptions. Count active users, estimate how many requests each user makes, and convert daily work into requests per second. Separate reads from writes. Estimate peak traffic rather than relying only on averages. Calculate storage from record count and record size. Calculate bandwidth from data transferred per second. Use latency and arrival rate to estimate concurrency. Finally, use measured server capacity to estimate how many machines are needed.
 
-Server count = 1,600 ÷ 150
-
-= 10.67.
-
-Round up to 11 servers.
-
-Then test failure scenarios. If you need to survive one server failure while staying below the target utilization, you may need another server.
-
-## 19. What you should be able to do before moving on
-
-- Explain DAU, MAU, request, RPS and QPS.
-- Convert daily requests into average RPS.
-- Explain why peak traffic differs from average traffic.
-- Calculate read and write rates.
-- Estimate daily and yearly storage.
-- Convert MB/s into Gbit/s.
-- Estimate concurrency using request rate and latency.
-- Estimate server count using measured safe capacity.
-- State assumptions and units clearly.
-
-## 20. Chapter recap
-
-System design estimation is not about guessing a perfect number. It is about making assumptions visible and using simple calculations to understand scale.
-
-Start with users and their activity. Convert activity into requests per second. Estimate peak traffic, reads and writes, storage growth, bandwidth and concurrency. Then use those estimates to identify which parts of the architecture need attention.
-
-**The key habit:** Never choose a complicated technology before you understand the size of the problem it is supposed to solve.
+The goal is not to guess a perfect number. The goal is to make every assumption visible, keep units correct, and use the estimate to guide the architecture.
